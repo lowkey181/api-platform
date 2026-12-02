@@ -19,6 +19,8 @@ public class StorageProperties {
         private String accessKey;
         private String secretKey;
         private String bucket;
+        /** Bucket 公共读。关闭时启动会主动移除历史匿名读取策略。 */
+        private boolean publicRead = false;
     }
 
     @Data

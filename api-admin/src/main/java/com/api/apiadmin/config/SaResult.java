@@ -153,7 +153,7 @@ public class SaResult extends LinkedHashMap<String, Object> implements Serializa
     }
 
 
-    // ============================  静态方法快速构建  ==================================
+    // 静态方法快速构建
 
     // 构建成功
     public static SaResult ok() {

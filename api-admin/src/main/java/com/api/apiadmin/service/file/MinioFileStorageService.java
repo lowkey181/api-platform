@@ -12,12 +12,18 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.File;
 import java.io.InputStream;
 import java.util.List;
-import java.util.UUID;
 
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class MinioFileStorageService {
+
+    /**
+     * 禁止上传的扩展名：浏览器可直接执行的 Web 类型。
+     * 公共读 bucket 下这类文件会变成 stored XSS / 钓鱼载体。
+     */
+    private static final java.util.Set<String> BLOCKED_EXTENSIONS = java.util.Set.of(
+            ".html", ".htm", ".svg", ".js", ".mjs", ".jsp", ".php", ".asp", ".aspx");
 
     private final StorageProperties properties;
     private MinioClient minioClient;
@@ -61,21 +67,28 @@ public class MinioFileStorageService {
                 log.info("Bucket '{}' 已存在", config.getBucket());
             }
 
-            // 设置 bucket 为公共读（无论是否存在都设置）
-            String policyJson = "{\n" +
-                    "  \"Version\": \"2012-10-17\",\n" +
-                    "  \"Statement\": [{\n" +
-                    "    \"Effect\": \"Allow\",\n" +
-                    "    \"Principal\": \"*\",\n" +
-                    "    \"Action\": [\"s3:GetObject\"],\n" +
-                    "    \"Resource\": [\"arn:aws:s3:::" + config.getBucket() + "/*\"]\n" +
-                    "  }]\n" +
-                    "}";
-            minioClient.setBucketPolicy(SetBucketPolicyArgs.builder()
-                    .bucket(config.getBucket())
-                    .config(policyJson)
-                    .build());
-            log.info("Bucket '{}' 公共读策略设置成功", config.getBucket());
+            // 明确应用配置的访问策略，关闭公共读时主动清理历史匿名策略。
+            if (config.isPublicRead()) {
+                String policyJson = "{\n" +
+                        "  \"Version\": \"2012-10-17\",\n" +
+                        "  \"Statement\": [{\n" +
+                        "    \"Effect\": \"Allow\",\n" +
+                        "    \"Principal\": \"*\",\n" +
+                        "    \"Action\": [\"s3:GetObject\"],\n" +
+                        "    \"Resource\": [\"arn:aws:s3:::" + config.getBucket() + "/*\"]\n" +
+                        "  }]\n" +
+                        "}";
+                minioClient.setBucketPolicy(SetBucketPolicyArgs.builder()
+                        .bucket(config.getBucket())
+                        .config(policyJson)
+                        .build());
+                log.info("Bucket '{}' 公共读策略设置成功", config.getBucket());
+            } else {
+                // 仅仅“不再设置”无法收回旧版本留下的匿名读取策略；必须主动删除。
+                minioClient.deleteBucketPolicy(DeleteBucketPolicyArgs.builder()
+                        .bucket(config.getBucket()).build());
+                log.info("Bucket '{}' 已移除公共读策略", config.getBucket());
+            }
 
             log.info("MinIO 初始化成功，endpoint: {}, bucket: {}", config.getEndpoint(), config.getBucket());
         } catch (Exception e) {
@@ -94,16 +107,14 @@ public class MinioFileStorageService {
             if (originalFilename == null || originalFilename.isEmpty()) {
                 throw new IllegalArgumentException("文件名不能为空");
             }
+            assertAllowedType(originalFilename);
 
-            // 生成唯一文件名
-            String extension = originalFilename.substring(originalFilename.lastIndexOf("."));
-            String fileName = UUID.randomUUID().toString().replace("-", "") + extension;
-
+            // 保留用户可识别的原始文件名；同目录重名时再追加短序号，避免覆盖已有对象。
             // 根据文件类型自动分类到不同目录
             String typeDir = getFileTypeDirectory(file.getContentType(), originalFilename);
-            String objectName = (path != null ? path + "/" : "") +
-                    typeDir + "/" +
-                    java.time.LocalDate.now().toString() + "/" + fileName;
+            String objectPrefix = (path != null ? path + "/" : "") + typeDir + "/" + java.time.LocalDate.now() + "/";
+            String fileName = buildReadableFileName(originalFilename, objectPrefix);
+            String objectName = objectPrefix + fileName;
 
             // 上传文件
             minioClient.putObject(PutObjectArgs.builder()
@@ -246,9 +257,8 @@ public class MinioFileStorageService {
      */
     public String uploadMergedFile(File mergedFile, String originalFilename, String fileMd5) {
         try {
-            // 使用 MD5 作为唯一标识，避免重复
-            String extension = originalFilename.substring(originalFilename.lastIndexOf("."));
-            String fileName = fileMd5 + extension;
+            // 分片上传同样保留原始文件名，避免列表和对象存储中只看到 MD5。
+            assertAllowedType(originalFilename);
 
             // 根据文件类型自动分类到不同目录
             String contentType = java.nio.file.Files.probeContentType(mergedFile.toPath());
@@ -257,8 +267,9 @@ public class MinioFileStorageService {
                 contentType = "application/octet-stream";
             }
             String typeDir = getFileTypeDirectory(contentType, originalFilename);
-            String objectName = typeDir + "/" +
-                    java.time.LocalDate.now().toString() + "/" + fileName;
+            String objectPrefix = typeDir + "/" + java.time.LocalDate.now() + "/";
+            String fileName = buildReadableFileName(originalFilename, objectPrefix);
+            String objectName = objectPrefix + fileName;
 
             // 上传文件
             minioClient.putObject(PutObjectArgs.builder()
@@ -276,6 +287,50 @@ public class MinioFileStorageService {
         } catch (Exception e) {
             log.error("合并文件上传失败", e);
             throw new RuntimeException("合并文件上传失败：" + e.getMessage(), e);
+        }
+    }
+
+    private String buildReadableFileName(String originalFilename, String objectPrefix) {
+        String name = originalFilename.replace('\\', '_').replace('/', '_').trim();
+        name = name.replaceAll("[\\r\\n\\t]", "_");
+        if (name.isBlank() || name.equals(".") || name.equals("..")) name = "unnamed-file";
+        if (name.length() > 180) {
+            int dot = name.lastIndexOf('.');
+            String ext = dot > 0 ? name.substring(dot) : "";
+            String base = dot > 0 ? name.substring(0, dot) : name;
+            name = base.substring(0, Math.min(base.length(), 180 - ext.length())) + ext;
+        }
+        if (objectPrefix == null) return name;
+        String candidate = name;
+        int suffix = 1;
+        while (objectExists(objectPrefix + candidate)) {
+            int dot = name.lastIndexOf('.');
+            String base = dot > 0 ? name.substring(0, dot) : name;
+            String ext = dot > 0 ? name.substring(dot) : "";
+            candidate = base + " (" + suffix++ + ")" + ext;
+        }
+        return candidate;
+    }
+
+    /** Web 可执行类型拒绝落库（大小写/空格后缀一并归一化判定）。 */
+    private static void assertAllowedType(String filename) {
+        if (filename == null) {
+            throw new IllegalArgumentException("文件名不能为空");
+        }
+        String lower = filename.trim().toLowerCase(java.util.Locale.ROOT);
+        int dot = lower.lastIndexOf('.');
+        String ext = dot >= 0 ? lower.substring(dot) : "";
+        if (BLOCKED_EXTENSIONS.contains(ext)) {
+            throw new IllegalArgumentException("不支持的文件类型: " + ext);
+        }
+    }
+
+    private boolean objectExists(String objectName) {
+        try {
+            minioClient.statObject(StatObjectArgs.builder().bucket(properties.getMinio().getBucket()).object(objectName).build());
+            return true;
+        } catch (Exception ignored) {
+            return false;
         }
     }
 }

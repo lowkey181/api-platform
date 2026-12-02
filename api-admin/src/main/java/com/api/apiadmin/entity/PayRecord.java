@@ -1,6 +1,7 @@
 package com.api.apiadmin.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -23,4 +24,7 @@ public class PayRecord {
     private Date createTime;
     private String tradeNo;
 
+    /** 联表：支付用户昵称（非数据库列） */
+    @TableField(exist = false)
+    private String username;
 }

@@ -5,16 +5,20 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
+import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 @Slf4j
 @RestController
@@ -32,6 +36,13 @@ public class MqReplayController {
     private String logExchange;
     @Value("${spring.rabbitmq.routing.log}")
     private String logRoutingKey;
+
+    @GetMapping("/status")
+    @PreAuthorize("hasRole('ADMIN')")
+    public Result<Map<String, Object>> status() {
+        Long queued = redisTemplate.opsForList().size(failedLogKey);
+        return Result.ok(Map.of("queued", queued == null ? 0 : queued));
+    }
 
     @PostMapping("/log")
     @PreAuthorize("hasRole('ADMIN')")
@@ -58,7 +69,12 @@ public class MqReplayController {
             }
             try {
                 Object body = objectMapper.readValue(payload, Object.class);
-                rabbitTemplate.convertAndSend(logExchange, logRoutingKey, body);
+                CorrelationData correlation = new CorrelationData(UUID.randomUUID().toString());
+                rabbitTemplate.convertAndSend(logExchange, logRoutingKey, body, correlation);
+                CorrelationData.Confirm confirm = correlation.getFuture().get(5, TimeUnit.SECONDS);
+                if (!confirm.isAck()) {
+                    throw new IllegalStateException("RabbitMQ 未确认消息: " + confirm.getReason());
+                }
                 replayed++;
             } catch (Exception ex) {
                 failed++;

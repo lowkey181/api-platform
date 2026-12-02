@@ -1,0 +1,247 @@
+server:
+  port: 9002
+  # 错误回显收敛：异常信息不下发客户端（防堆栈/内部细节泄露）
+  error:
+    include-message: never
+    include-binding-errors: never
+  tomcat:
+    uri-encoding: UTF-8
+# Actuator 配置。
+management:
+  health:
+    # 邮件健康检查默认关闭，避免 SMTP 故障影响应用健康状态。
+    mail:
+      enabled: ${MAIL_HEALTH_ENABLED:false}
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+      base-path: /actuator
+  endpoint:
+    health:
+      show-details: never
+spring:
+  application:
+    name: api-admin
+  # 不从 Nacos 拉取配置（仅发布），避免启动报 dataId must be specified
+  # config:
+  #   import: "optional:nacos:"
+  # Nacos 配置
+  cloud:
+    nacos:
+      config:
+        # 不拉取 Nacos 配置（本地 application*.yaml 已完整），
+        # 因此注释掉 spring.config.import 的同时必须关掉 import 校验，否则启动失败。
+        # 下面几项不是给「拉配置」用的，是给 GatewayConfigService 发布网关配置
+        # （dataId = api-gateway.yaml）用的，ConfigService bean 见 NacosConfigServiceConfiguration
+        server-addr: ${NACOS_ADDR:localhost:8848}
+        # public 命名空间的真实 ID 是空串；写 "public" 会被当成不存在的命名空间，
+        # 管理员端发布的配置网关就永远拉不到（NacosConfigServiceConfiguration 也会归一化）
+        namespace: ${NACOS_NAMESPACE:}
+        group: ${NACOS_GROUP:DEFAULT_GROUP}
+        username: ${NACOS_USERNAME:}
+        password: ${NACOS_PASSWORD:}
+        import-check:
+          enabled: false
+      discovery:
+        server-addr: ${NACOS_ADDR:localhost:8848}
+        namespace: ${NACOS_NAMESPACE:}
+        group: DEFAULT_GROUP
+    # 数据库配置。
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://localhost:3306/api_platform?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:}
+    hikari:
+      maximum-pool-size: 40
+      minimum-idle: 10
+      connection-timeout: 30000
+      idle-timeout: 600000
+      max-lifetime: 1800000
+      validation-timeout: 5000
+  rabbitmq:
+    host: localhost
+    port: 5672
+    username: guest
+    password: guest
+    # RabbitMQ 连接超时时间，单位为毫秒。
+    connection-timeout: 60000
+    # 心跳间隔，单位为秒，用于保持连接。
+    requested-heartbeat: 30
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+    # 消费者监听器配置。
+    listener:
+      simple:
+        concurrency: 4
+        max-concurrency: 12
+        retry:
+          enabled: true
+          initial-interval: 1000
+          max-attempts: 3
+          max-interval: 10000
+        acknowledge-mode: auto
+        prefetch: 20
+        default-requeue-rejected: false
+    # RabbitMQ 交换机、队列和路由键名称。
+    exchange:
+      log: api.call.log.exchange
+      log-dlx: api.call.log.dlx
+    queue:
+      log: api.call.log.v2.queue
+      log-dlq: api.call.log.dlq
+    routing:
+      log: api.call.log
+      log-dlq: api.call.log.dlq
+# 文件上传配置。
+  servlet:
+    multipart:
+      max-file-size: 500MB
+      max-request-size: 500MB
+  # 验证码邮件配置；仅 delivery-mode=smtp 时启用，密码从 MAIL_PASSWORD 读取。
+  mail:
+    host: ${MAIL_HOST:smtp.qq.com}
+    port: ${MAIL_PORT:465}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    protocol: smtp
+    properties:
+      mail:
+        smtp:
+          auth: true
+          starttls:
+            enable: true
+            required: true
+          ssl:
+            enable: false
+          connectiontimeout: 10000
+          timeout: 10000
+          writetimeout: 10000
+
+
+alipay:
+  # 沙箱 APPID：支付宝开放平台 → 控制台 → 沙箱 → 沙箱应用（形如 9021000xxxxxxxxx）
+  appId: ${ALIPAY_APP_ID:}
+  # 沙箱应用私钥（PKCS8 / RSA2），由环境变量注入，不要写进仓库
+  merchantPrivateKey: ${ALIPAY_MERCHANT_PRIVATE_KEY}
+  # 沙箱的“支付宝公钥”（注意不是“应用公钥”），用于异步通知验签
+  alipayPublicKey: ${ALIPAY_PUBLIC_KEY}
+  # 异步通知地址：支付宝需要回连这个地址，本地开发要用内网穿透（localhost 收不到回调）
+  notifyUrl: ${ALIPAY_NOTIFY_URL:}
+  # 同步跳转地址：支付完成后浏览器回跳的前端页面。
+  # 「同步跳转」，不等于支付成功 —— 页面会拿 out_trade_no 主动查单确认，
+  # 结论一律以服务端 /alipay/sync 的查单结果为准。
+  returnUrl: ${ALIPAY_RETURN_URL:http://localhost:3000/user/pay-success}
+  signType: RSA2
+  charset: utf-8
+  # 订单超时时间；支付宝要求不小于 1m，一般 15m~30m
+  timeoutExpress: ${ALIPAY_TIMEOUT_EXPRESS:15m}
+  # 沙箱网关。若确要改走正式环境（不推荐，本项目不商用），把 ALIPAY_GATEWAY_URL
+  # 设为 https://openapi.alipay.com/gateway.do，并同步换成正式 APPID/密钥即可，无需改代码
+  gatewayUrl: ${ALIPAY_GATEWAY_URL:https://openapi-sandbox.dl.alipaydev.com/gateway.do}
+
+
+
+
+# 内部接口安全配置；令牌需与网关配置一致。
+security:
+  jwt-secret: ${JWT_SECRET}
+  internal:
+    api-token: ${API_INTERNAL_TOKEN}
+
+# MyBatis-Plus
+mybatis-plus:
+  configuration:
+    map-underscore-to-camel-case: true
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+  mapper-locations: classpath:mapper/*.xml
+
+# custom configuration
+app:
+  cors:
+    # 前端可信来源（逗号分隔），生产必须改为正式域名，禁止 "*"
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
+  invoke:
+    rate-limit:
+      enabled: true
+      count: 10
+      period-seconds: 60
+  chunk:
+    session-expire-hours: 6
+    # 分片上传上限：防超大声明灌满临时盘
+    max-file-size-bytes: ${CHUNK_MAX_FILE_SIZE:2147483648}
+    max-chunks: ${CHUNK_MAX_CHUNKS:2000}
+  mq:
+    failed-log-key: mq:failed:api-call-log
+    failed-log-max-size: 10000
+  redis:
+    cleanup-on-shutdown: true
+    cleanup-patterns:
+      - "login:user:*"
+      - "chunk:upload:*"
+      - "mq:failed:api-call-log"
+  # 文件存储配置。
+  storage:
+    # 存储类型：minio 或 oss。
+    type: minio
+    # MinIO 配置。
+    minio:
+      endpoint: http://127.0.0.1:9005
+      access-key: ${MINIO_ACCESS_KEY:}
+      secret-key: ${MINIO_SECRET_KEY:}
+      bucket: api-platform
+      # bucket 公共读直链；收紧时设 false（MINIO_PUBLIC_READ=false），启动不再覆盖已有策略
+      public-read: ${MINIO_PUBLIC_READ:false}
+    # 阿里云 OSS 配置。
+    oss:
+      endpoint: oss-cn-hangzhou.aliyuncs.com
+      access-key: your-access-key
+      secret-key: your-secret-key
+      bucket: your-bucket-name
+      domain: https://your-domain.com
+agent:
+  http:
+    connect-timeout-ms: 3000
+    read-timeout-ms: 15000
+api:
+  gateway:
+    url: ${API_GATEWAY_URL:http://localhost:8090}
+
+# 认证 / 验证码
+# 邮件：delivery-mode=smtp 时使用 spring.mail（见文件顶部 spring 块，密码用 MAIL_PASSWORD 环境变量）。
+# 短信：auth.verification.sms.provider=ihuyi|log（生产使用 ihuyi；log 仅用于开发）。
+auth:
+  verification:
+    # 邮件验证码实际通过 SMTP 投递；本地临时调试可改为 log。
+    delivery-mode: ${AUTH_DELIVERY_MODE:smtp}
+    code-expire-seconds: 300
+    send-cooldown-seconds: 60
+    max-code-attempts: 5
+    daily-send-limit: 10
+    ip-daily-send-limit: 50
+    login-fail-limit: 5
+    login-fail-window-seconds: 900
+    sms:
+      provider: ${SMS_PROVIDER:ihuyi}
+      access-key-id: ${ALIYUN_SMS_ACCESS_KEY_ID:}
+      access-key-secret: ${ALIYUN_SMS_ACCESS_KEY_SECRET:}
+      sign-name: ${ALIYUN_SMS_SIGN_NAME:}
+      template-code: ${ALIYUN_SMS_TEMPLATE_CODE:}
+      endpoint: dysmsapi.aliyuncs.com
+      region-id: cn-hangzhou
+      tencent:
+        secret-id: ${TENCENTCLOUD_SECRET_ID:}
+        secret-key: ${TENCENTCLOUD_SECRET_KEY:}
+        sms-sdk-app-id: ${TENCENT_SMS_SDK_APP_ID:}
+        sign-name: ${TENCENT_SMS_SIGN_NAME:}
+        template-id: ${TENCENT_SMS_TEMPLATE_ID:}
+        region: ${TENCENT_SMS_REGION:ap-guangzhou}
+        endpoint: sms.tencentcloudapi.com
+      ihuyi:
+        account: ${IHUYI_ACCOUNT:C78599056}
+        api-key: ${IHUYI_API_KEY:c9fbfc3a15d6e887137b9e76b5a09259}
+        template-id: ${IHUYI_TEMPLATE_ID:1}
+        endpoint: ${IHUYI_SMS_ENDPOINT:https://106.ihuyi.com/webservice/sms.php?method=Submit}

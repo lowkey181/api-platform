@@ -30,4 +30,8 @@ public class ApiProduct {
 
     @TableField(exist = false)
     private String interfaceName;   // 联查时填充接口名
+
+    /** 联查：所属接口的状态（1=上架/有效，其余为失效）。仅用于按接口有效性筛套餐 */
+    @TableField(exist = false)
+    private Integer interfaceStatus;
 }

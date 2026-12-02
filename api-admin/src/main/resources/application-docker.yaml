@@ -1,14 +1,29 @@
 spring:
+  mail:
+    host: ${MAIL_HOST:smtp.qq.com}
+    port: ${MAIL_PORT:465}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail:
+        smtp:
+          auth: true
+          ssl:
+            enable: true
+            trust: smtp.qq.com
+          connectiontimeout: 8000
+          timeout: 8000
+          writetimeout: 8000
   cloud:
     nacos:
       discovery:
         server-addr: nacos:8848
-        namespace: public
+        namespace: ${NACOS_NAMESPACE:}
         group: DEFAULT_GROUP
   datasource:
     url: jdbc:mysql://mysql:3306/api_platform?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai
-    username: root
-    password: root
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:root}
   rabbitmq:
     host: rabbitmq
     port: 5672
@@ -18,6 +33,35 @@ app:
   storage:
     minio:
       endpoint: http://minio:9000
-      access-key: minioadmin
-      secret-key: minioadmin
+      access-key: ${MINIO_ACCESS_KEY:minioadmin}
+      secret-key: ${MINIO_SECRET_KEY:minioadmin}
       bucket: api-platform
+
+# 内部接口安全：必须与网关的 api.gateway.auth.internal-token 保持一致
+security:
+  jwt-secret: ${JWT_SECRET}
+  internal:
+    api-token: ${API_INTERNAL_TOKEN}
+
+api:
+  gateway:
+    url: ${API_GATEWAY_URL:http://api-gateway:8090}
+
+auth:
+  verification:
+    delivery-mode: ${AUTH_DELIVERY_MODE:smtp}
+    sms:
+      provider: ${SMS_PROVIDER:ihuyi}
+      ihuyi:
+        account: ${IHUYI_ACCOUNT:}
+        api-key: ${IHUYI_API_KEY:}
+        template-id: ${IHUYI_TEMPLATE_ID:1}
+        endpoint: ${IHUYI_SMS_ENDPOINT:https://106.ihuyi.com/webservice/sms.php?method=Submit}
+      tencent:
+        secret-id: ${TENCENTCLOUD_SECRET_ID:}
+        secret-key: ${TENCENTCLOUD_SECRET_KEY:}
+        sms-sdk-app-id: ${TENCENT_SMS_SDK_APP_ID:}
+        sign-name: ${TENCENT_SMS_SIGN_NAME:}
+        template-id: ${TENCENT_SMS_TEMPLATE_ID:}
+        region: ${TENCENT_SMS_REGION:ap-guangzhou}
+        endpoint: sms.tencentcloudapi.com

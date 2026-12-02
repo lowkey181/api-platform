@@ -7,9 +7,13 @@ import com.api.apiadmin.service.file.FileInfoService;
 import com.api.apiadmin.service.file.FileStorageFactory;
 import com.api.apiadmin.service.file.MinioFileStorageService;
 import com.api.apiadmin.service.file.MinioManageService;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.core.io.InputStreamResource;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.web.bind.annotation.*;
@@ -38,14 +42,12 @@ public class FileUploadController {
     @Autowired
     private FileInfoService fileInfoService;
     // 允许的压缩包扩展名
-    private static final Set<String> ALLOWED_COMPRESSED_EXTENSIONS = Set.of(
-            ".zip", ".rar", ".7z", ".gz", ".tar", ".tgz"
-    );
+    private static final Set<String> ALLOWED_SDK_EXTENSIONS = Set.of(".zip", ".jar");
     /**
      * 单文件上传（支持秒传）
      */
     @PostMapping("/upload")
-    @PreAuthorize("hasAnyRole('ADMIN', 'USER')")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Map<String, Object>> uploadFile(
             @RequestParam("file") MultipartFile file,
             @RequestParam(value = "fileMd5", required = false) String fileMd5) {
@@ -66,21 +68,33 @@ public class FileUploadController {
                 return ResponseEntity.badRequest().body(result);
             }
 
-            // 如果前端没有传 MD5，后端计算
-            if (fileMd5 == null || fileMd5.isEmpty()) {
-                fileMd5 = calculateMD5(file.getInputStream());
+            // MD5 用于秒传和去重，必须以服务端实际内容为准，不能信任客户端声明值。
+            String actualMd5;
+            try (InputStream content = file.getInputStream()) {
+                actualMd5 = calculateMD5(content);
             }
+            if (fileMd5 != null && !fileMd5.isBlank() && !fileMd5.matches("(?i)^[a-f0-9]{32}$")) {
+                result.put("code", 400);
+                result.put("message", "文件摘要格式无效");
+                return ResponseEntity.badRequest().body(result);
+            }
+            if (fileMd5 != null && !fileMd5.isBlank() && !actualMd5.equalsIgnoreCase(fileMd5)) {
+                result.put("code", 400);
+                result.put("message", "文件摘要校验失败");
+                return ResponseEntity.badRequest().body(result);
+            }
+            fileMd5 = actualMd5;
 
             // 1. 检查数据库是否已存在相同 MD5 的文件
             FileInfo existFile = fileInfoMapper.selectOne(
                 new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<FileInfo>()
-                    .eq(FileInfo::getFileMd5, fileMd5)
+                    .eq(FileInfo::getFileMd5, fileMd5).eq(FileInfo::getCategory, "sdk")
             );
 
             if (existFile != null) {
                 // 文件已存在，直接返回已有 URL（秒传成功）
                 result.put("code", 200);
-                result.put("data", existFile.getFileUrl());
+                result.put("data", "/api/file/sdk/download/" + existFile.getId());
                 result.put("message", "秒传成功");
                 result.put("isQuickUpload", true);
                 return ResponseEntity.ok(result);
@@ -98,6 +112,7 @@ public class FileUploadController {
             fileInfo.setFileSize(file.getSize());
             fileInfo.setFileType(file.getContentType());
             fileInfo.setStorageType("minio");
+            fileInfo.setCategory("sdk");
             fileInfo.setObjectName(extractObjectName(url));
             fileInfo.setUploaderId(userId);
             fileInfo.setCreateTime(LocalDateTime.now());
@@ -105,7 +120,7 @@ public class FileUploadController {
             fileInfoService.saveFileInfo(fileInfo);
 
             result.put("code", 200);
-            result.put("data", url);
+            result.put("data", "/api/file/sdk/download/" + fileInfo.getId());
             result.put("message", "上传成功");
             result.put("isQuickUpload", false);
             return ResponseEntity.ok(result);
@@ -167,7 +182,6 @@ public class FileUploadController {
      */
     private String validateFile(MultipartFile file) {
         String originalFilename = file.getOriginalFilename();
-        String contentType = file.getContentType();
 
         // 检查文件名
         if (originalFilename == null || originalFilename.isEmpty()) {
@@ -176,49 +190,24 @@ public class FileUploadController {
 
         // 检查文件大小（500MB）
         long maxSize = 500 * 1024 * 1024;
-        System.out.println("文件大小：" + file.getSize());
         if (file.getSize() > maxSize) {
             return "文件大小不能超过 500MB";
         }
 
         // 检查文件扩展名
-        String extension = getFileExtension(originalFilename).toLowerCase();
+        String extension = getFileExtension(originalFilename).toLowerCase(java.util.Locale.ROOT);
 
-        // 如果是压缩包，验证扩展名
-        if (isCompressedExtension(extension)) {
-            return null; // 压缩包验证通过
+        if (!ALLOWED_SDK_EXTENSIONS.contains(extension)) return "文件中心仅支持 ZIP/JAR 格式的 SDK 包";
+        try (InputStream input = file.getInputStream()) {
+            byte[] signature = input.readNBytes(4);
+            if (signature.length < 4 || signature[0] != 'P' || signature[1] != 'K'
+                    || signature[2] != 3 || signature[3] != 4) {
+                return "文件内容不是有效的 ZIP/JAR 包";
+            }
+        } catch (IOException e) {
+            return "无法读取上传文件";
         }
-
-        // 对于其他类型，同时检查扩展名和 contentType
-        if (!isValidFileType(contentType) && !isValidFileExtension(extension)) {
-            return "不支持的文件类型";
-        }
-
         return null;
-    }
-    /**
-     * 根据扩展名判断是否为允许的文件类型
-     */
-    private boolean isValidFileExtension(String extension) {
-        // 图片扩展名
-        if (List.of(".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp").contains(extension)) {
-            return true;
-        }
-
-        // 视频扩展名
-        if (List.of(".mp4", ".avi", ".mov", ".wmv", ".flv").contains(extension)) {
-            return true;
-        }
-
-        // 文档扩展名
-        if (List.of(".pdf", ".doc", ".docx", ".txt").contains(extension)) {
-            return true;
-        }
-        if (List.of(".xls", ".xlsx", ".ppt", ".pptx",".jar",".zip","war").contains(extension)) {
-            return true;
-        }
-
-        return false;
     }
 
     /**
@@ -233,16 +222,10 @@ public class FileUploadController {
     }
 
     /**
-     * 判断是否为允许的压缩包扩展名
-     */
-    private boolean isCompressedExtension(String extension) {
-        return ALLOWED_COMPRESSED_EXTENSIONS.contains(extension);
-    }
-    /**
      * 多文件上传
      */
     @PostMapping("/uploads")
-    @PreAuthorize("hasAnyRole('ADMIN', 'USER')")
+    @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<Map<String, Object>> uploadFiles(@RequestParam("files") MultipartFile[] files) {
         MinioFileStorageService storageService = storageFactory.getService();
 
@@ -255,10 +238,33 @@ public class FileUploadController {
             }
 
             java.util.List<String> urls = new java.util.ArrayList<>();
+            Long userId = (Long) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
             for (MultipartFile file : files) {
-                if (!file.isEmpty() && isValidFileType(file.getContentType())) {
+                if (file == null || file.isEmpty()) {
+                    result.put("code", 400);
+                    result.put("message", "文件不能为空");
+                    return ResponseEntity.badRequest().body(result);
+                }
+                String validationError = validateFile(file);
+                if (validationError != null) {
+                    result.put("code", 400);
+                    result.put("message", validationError);
+                    return ResponseEntity.badRequest().body(result);
+                }
+            }
+            for (MultipartFile file : files) {
+                if (!file.isEmpty()) {
                     String url = storageService.uploadFile(file);
-                    urls.add(url);
+                    FileInfo info = new FileInfo();
+                    info.setFileName(file.getOriginalFilename());
+                    try (InputStream content = file.getInputStream()) {
+                        info.setFileMd5(calculateMD5(content));
+                    }
+                    info.setFileUrl(url); info.setFileSize(file.getSize()); info.setFileType(file.getContentType());
+                    info.setStorageType("minio"); info.setCategory("sdk"); info.setObjectName(extractObjectName(url));
+                    info.setUploaderId(userId); info.setCreateTime(LocalDateTime.now());
+                    fileInfoService.saveFileInfo(info);
+                    urls.add("/api/file/sdk/download/" + info.getId());
                 }
             }
 
@@ -284,7 +290,18 @@ public class FileUploadController {
 
         Map<String, Object> result = new HashMap<>();
         try {
-            storageService.deleteFile(url);
+            if (url == null || !url.matches("^/api/file/sdk/download/\\d+$")) {
+                result.put("code", 400);
+                result.put("message", "无效的 SDK 文件标识");
+                return ResponseEntity.badRequest().body(result);
+            }
+            Long id = Long.parseLong(url.substring(url.lastIndexOf('/') + 1));
+            FileInfo storedFile = fileInfoMapper.selectById(id);
+            if (storedFile == null || !"sdk".equals(storedFile.getCategory())) {
+                return ResponseEntity.notFound().build();
+            }
+            storageService.deleteFile(storedFile.getFileUrl());
+            fileInfoMapper.deleteById(storedFile.getId());
             result.put("code", 200);
             result.put("message", "删除成功");
             return ResponseEntity.ok(result);
@@ -297,76 +314,52 @@ public class FileUploadController {
     }
 
     /**
-     * 验证文件类型
-     */
-    private boolean isValidFileType(String contentType) {
-        if (contentType == null) {
-            return false;
-        }
-
-        // 图片类型
-        if (contentType.startsWith("image/")) {
-            return true;
-        }
-
-        // 视频类型
-        if (contentType.startsWith("video/")) {
-            return true;
-        }
-
-        // 压缩包类型
-        if (isCompressedFileType(contentType)) {
-            return true;
-        }
-
-        // 其他允许的类型
-        return switch (contentType) {
-            case "application/pdf", "text/plain", "application/msword",
-                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> true;
-            default -> false;
-        };
-    }
-
-    /**
-     * 判断是否为压缩包类型
-     */
-    private boolean isCompressedFileType(String contentType) {
-        return switch (contentType) {
-            case "application/zip",
-                 "application/x-zip-compressed",
-                 "application/x-rar-compressed",
-                 "application/x-7z-compressed",
-                 "application/gzip",
-                 "application/x-gzip",
-                 "application/x-tar" -> true;
-            default -> false;
-        };
-    }
-
-    /**
      * 获取文件列表（不依赖数据库）
      */
     @GetMapping("/list")
-    @PreAuthorize("hasAnyRole('ADMIN', 'USER')")
+    @PreAuthorize("isAuthenticated()")
     public SaResult listFiles(
             @RequestParam(value = "prefix", required = false) String prefix,
             @RequestParam(value = "pageNum", defaultValue = "1") int pageNum,
             @RequestParam(value = "pageSize", defaultValue = "20") int pageSize
     ) {
         try {
-            List<FileInfo> fileList = minioManageService.listFilesByPage(pageNum, pageSize, prefix);
-            long total = minioManageService.countFilesByPrefix(prefix);
+            // 文件中心只展示数据库登记的平台 SDK；避免暴露对象存储中的其他对象和不可下载的直链。
+            int safePage = Math.max(1, pageNum);
+            int safeSize = Math.max(1, Math.min(pageSize, 100));
+            Page<FileInfo> sdkPage = fileInfoMapper.selectPage(new Page<>(safePage, safeSize),
+                    new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<FileInfo>()
+                            .eq(FileInfo::getCategory, "sdk").orderByDesc(FileInfo::getCreateTime));
+            List<FileInfo> fileList = sdkPage.getRecords();
+            fileList.forEach(item -> item.setFileUrl("/api/file/sdk/download/" + item.getId()));
 
             Map<String, Object> pageData = new HashMap<>();
             pageData.put("list", fileList);
-            pageData.put("total", total);
-            pageData.put("pageNum", pageNum);
-            pageData.put("pageSize", pageSize);
+            pageData.put("total", sdkPage.getTotal());
+            pageData.put("pageNum", safePage);
+            pageData.put("pageSize", safeSize);
 
             return SaResult.ok().setData(pageData);
         } catch (Exception e) {
             return SaResult.error("获取文件列表失败：" + e.getMessage());
         }
+    }
+
+    /** SDK 下载走应用鉴权与私有 MinIO 流，而不是给客户端永久对象 URL。 */
+    @GetMapping("/sdk/download/{id}")
+    @PreAuthorize("isAuthenticated()")
+    public ResponseEntity<InputStreamResource> downloadSdk(@PathVariable Long id) {
+        FileInfo file = fileInfoMapper.selectById(id);
+        if (file == null || !"sdk".equals(file.getCategory())) return ResponseEntity.notFound().build();
+        try {
+            InputStream stream = storageFactory.getService().getFileInputStream(file.getFileUrl());
+            if (stream == null) return ResponseEntity.notFound().build();
+            String safeName = file.getFileName().replaceAll("[\\r\\n\\\"]", "_");
+            return ResponseEntity.ok().contentType(MediaType.APPLICATION_OCTET_STREAM)
+                    .header(HttpHeaders.CACHE_CONTROL, "private, no-store")
+                    .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=\"" + safeName + "\"")
+                    .body(new InputStreamResource(stream));
+        } catch (Exception e) { return ResponseEntity.notFound().build(); }
     }
 
     /**
@@ -378,7 +371,9 @@ public class FileUploadController {
             @RequestParam(value = "prefix", required = false) String prefix
     ) {
         try {
-            List<FileInfo> fileList = minioManageService.listFilesByPrefix(prefix);
+            List<FileInfo> fileList = fileInfoMapper.selectList(new com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper<FileInfo>()
+                    .eq(FileInfo::getCategory, "sdk").orderByDesc(FileInfo::getCreateTime));
+            fileList.forEach(item -> item.setFileUrl("/api/file/sdk/download/" + item.getId()));
             return SaResult.ok().setData(fileList);
         } catch (Exception e) {
             return SaResult.error("获取文件列表失败：" + e.getMessage());

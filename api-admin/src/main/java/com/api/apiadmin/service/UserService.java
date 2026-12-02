@@ -1,5 +1,6 @@
 package com.api.apiadmin.service;
 
+import cn.hutool.core.util.StrUtil;
 import cn.hutool.crypto.digest.BCrypt;
 import com.api.apiadmin.config.Result;
 import com.api.apiadmin.config.SaResult;
@@ -12,6 +13,7 @@ import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
 
 import java.util.concurrent.TimeUnit;
@@ -33,12 +35,16 @@ public class UserService extends ServiceImpl<UserMapper, User> {
         }
 
         // 2. 校验密码
-        if (!BCrypt.checkpw(password, user.getPassword())) {
+        if (user.getStatus() == null || user.getStatus() != 1) {
+            return Result.error("user disabled");
+        }
+        if (password == null || user.getPassword() == null || !BCrypt.checkpw(password, user.getPassword())) {
             return Result.error("密码错误");
         }
 
         String redisKey = "login:user:" + user.getId();
-        Boolean hasLogin = redisTemplate.hasKey(redisKey);
+        Boolean hasLoginObj = redisTemplate.hasKey(redisKey);
+        boolean hasLogin = Boolean.TRUE.equals(hasLoginObj);
 
         // 已登录 → 直接返回，不让重复登录
         if (hasLogin) {
@@ -55,7 +61,10 @@ public class UserService extends ServiceImpl<UserMapper, User> {
     }
     
     public Result logout(HttpServletRequest request) {
-        Long userId = (Long) request.getAttribute("userId");
+        // userId 从安全上下文取：没有任何过滤器设置 request 的 userId 属性，旧写法恒为 null。
+        var authentication = SecurityContextHolder.getContext().getAuthentication();
+        Long userId = authentication != null && authentication.getPrincipal() instanceof Long
+                ? (Long) authentication.getPrincipal() : null;
 
         // 将 token 加入黑名单（主动失效）
         String authHeader = request.getHeader("Authorization");
@@ -67,28 +76,35 @@ public class UserService extends ServiceImpl<UserMapper, User> {
         }
 
         String redisKey = "login:user:" + userId;
-        redisTemplate.delete(redisKey);
+        if (userId != null) {
+            redisTemplate.delete(redisKey);
+        }
         return Result.ok("退出成功");
     }
 
     public Result register(User user) {
-        User exist=userMapper.selectByUsername(user.getUsername());
-        if(exist!=null){
-            return Result.error("用户名已存在");
-        }
-        user.setPassword(BCrypt.hashpw(user.getPassword()));
-        user.setStatus(1);
-        user.setRole("USER");
-        user.setCreateTime(null);
-        user.setUpdateTime( null);
-        userMapper.insert(user);
-        return Result.ok("注册成功");
+        return Result.error("请使用手机号或邮箱验证码注册");
     }
 
     public Result selectPage(Integer pageNum, Integer pageSize) {
+        return selectPage(pageNum, pageSize, null, null);
+    }
+
+    /**
+     * 带筛选的用户分页。
+     *
+     * @param keyword 用户名/邮箱/手机号模糊匹配，管理端搜索框用
+     * @param role    ADMIN / USER
+     */
+    public Result selectPage(Integer pageNum, Integer pageSize, String keyword, String role) {
         Page<User> page = new Page<>(pageNum, pageSize);
-        LambdaQueryWrapper<User> wrapper = new LambdaQueryWrapper<>();
-        wrapper.orderByDesc(User::getCreateTime);
+        LambdaQueryWrapper<User> wrapper = new LambdaQueryWrapper<User>()
+                .and(StrUtil.isNotBlank(keyword), w -> w
+                        .like(User::getUsername, keyword)
+                        .or().like(User::getEmail, keyword)
+                        .or().like(User::getPhone, keyword))
+                .eq(StrUtil.isNotBlank(role), User::getRole, role)
+                .orderByDesc(User::getCreateTime);
         Page<User> result = page(page, wrapper);
         // 移除密码字段
         result.getRecords().forEach(user -> user.setPassword(null));
@@ -102,6 +118,9 @@ public class UserService extends ServiceImpl<UserMapper, User> {
         }
         user.setStatus(status);
         updateById(user);
+        if (status == null || status != 1) {
+            redisTemplate.delete("login:user:" + id);
+        }
         return Result.ok("更新成功");
     }
 
@@ -110,6 +129,7 @@ public class UserService extends ServiceImpl<UserMapper, User> {
             return Result.error("用户ID不能为空");
         }
         removeById(id);
+        redisTemplate.delete("login:user:" + id);
         return Result.ok("删除成功");
     }
     // 获取用户数量,不包括禁用的

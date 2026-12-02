@@ -29,6 +29,6 @@ public class LogDlqConsumer {
         // 存储失败的消息以供重播/审核。
         redisTemplate.opsForList().leftPush(failedLogKey, payload);
         redisTemplate.opsForList().trim(failedLogKey, 0, failedLogMaxSize - 1);
-        log.error("日志消息进入死信队列，已写入Redis备用池，message={}", payload);
+        log.error("日志消息进入死信队列并写入Redis备用池，payloadLength={}", payload.length());
     }
 }

@@ -18,6 +18,8 @@ public class FileInfo {
     private Long fileSize;
     private String fileType;
     private String storageType;
+    /** 业务用途分类：private / sdk。与 MinIO、OSS 等存储类型分离。 */
+    private String category;
     private String objectName;
     private Long uploaderId;
     private LocalDateTime createTime;

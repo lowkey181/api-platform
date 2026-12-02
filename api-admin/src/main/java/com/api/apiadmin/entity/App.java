@@ -1,6 +1,7 @@
 package com.api.apiadmin.entity;
 
 import com.baomidou.mybatisplus.annotation.IdType;
+import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
@@ -17,4 +18,8 @@ public class App {
     private String secretKey;
     private Integer status;
     private LocalDateTime createTime;
+
+    /** 联表：应用所属用户的昵称（非数据库列） */
+    @TableField(exist = false)
+    private String username;
 }

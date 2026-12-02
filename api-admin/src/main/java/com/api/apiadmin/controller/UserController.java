@@ -35,6 +35,9 @@ public class UserController {
         Long userId = (Long) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
 
         User user = userService.getById(userId);
+        if (user == null) {
+            return Result.error(401, "登录已失效");
+        }
         user.setAccessKey(appService.getAllAccessKey(userId));
         user.setPassword(null); // 密码不返回
         return Result.ok(user);
@@ -47,12 +50,8 @@ public class UserController {
 
     @RequestMapping("/register")
     public Result register(User user) {
-        return userService.register(user);
-    }
-
-    @RequestMapping("/qw")
-    public Result oaljksd() {
-        return Result.ok("asdda");
+        // 新账号必须通过 /auth 使用已验证的手机号或邮箱注册，避免未验证联系方式的账号进入系统。
+        return Result.error("请使用手机号或邮箱验证码注册");
     }
 
     @PreAuthorize("hasRole('ADMIN')")
@@ -64,8 +63,10 @@ public class UserController {
     @PreAuthorize("hasRole('ADMIN')")
     @RequestMapping("/selectPage")
     public Result selectPage(@RequestParam(defaultValue = "1") Integer pageNum,
-                            @RequestParam(defaultValue = "10") Integer pageSize) {
-        return userService.selectPage(pageNum, pageSize);
+                            @RequestParam(defaultValue = "10") Integer pageSize,
+                            @RequestParam(required = false) String keyword,
+                            @RequestParam(required = false) String role) {
+        return userService.selectPage(pageNum, pageSize, keyword, role);
     }
 
     @PreAuthorize("hasRole('ADMIN')")
@@ -79,7 +80,8 @@ public class UserController {
     public Result deleteUser(@RequestParam Long id) {
         return userService.deleteUser(id);
     }
-    // 获取用户数量,不包括禁用的
+    // 获取用户数量,不包括禁用的（人数信息仅管理员可见）
+    @PreAuthorize("hasRole('ADMIN')")
     @RequestMapping("/getUserCount")
     public SaResult getUserCount() {
         return userService.getUserCount();

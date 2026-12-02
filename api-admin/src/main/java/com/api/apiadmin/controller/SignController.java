@@ -12,6 +12,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,7 +31,9 @@ public class SignController {
         Long userId = (Long) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
         
         // 获取用户的所有应用
-        List<App> apps = appService.getByUserId(userId);
+        // 必须用 WithSecret 版本：getByUserId 是对外契约，已脱敏（secretKey 恒为 null），
+        // 用它签名会直接抛 NPE / 签出空密钥的错误签名。
+        List<App> apps = appService.getByUserIdWithSecret(userId);
         
         if (apps == null || apps.isEmpty()) {
             return Result.error("用户没有应用，请先创建应用");
@@ -63,9 +66,8 @@ public class SignController {
      */
     public static String sign(Map<String, String> paramMap, String secretKey) {
         try {
-            // 1. 参数排序（TreeMap自动排序）
+            // 按参数名排序，保证签名串稳定。
             Map<String, String> sortedMap = new TreeMap<>(paramMap);
-            // 2. 拼接字符串 k=v&k=v
             StringBuilder sb = new StringBuilder();
             for (Map.Entry<String, String> entry : sortedMap.entrySet()) {
                 String key = entry.getKey();
@@ -78,12 +80,11 @@ public class SignController {
                 sb.deleteCharAt(sb.length() - 1);
             }
             String content = sb.toString();
-            // 3. HMAC-SHA256 加密
+            // 使用 UTF-8，与网关保持一致。
             Mac mac = Mac.getInstance("HmacSHA256");
-            SecretKeySpec secretKeySpec = new SecretKeySpec(secretKey.getBytes(), "HmacSHA256");
+            SecretKeySpec secretKeySpec = new SecretKeySpec(secretKey.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
             mac.init(secretKeySpec);
-            byte[] bytes = mac.doFinal(content.getBytes());
-            // 4. 转16进制
+            byte[] bytes = mac.doFinal(content.getBytes(StandardCharsets.UTF_8));
             return byte2Hex(bytes);
         } catch (Exception e) {
             throw new RuntimeException("签名生成失败", e);

@@ -5,7 +5,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 
 @SpringBootApplication
-// 开启注解鉴权！！！
+// 启用基于注解的权限校验。
 @EnableMethodSecurity
 public class ApiAdminApplication {
 

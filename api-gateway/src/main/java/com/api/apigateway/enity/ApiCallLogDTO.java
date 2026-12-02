@@ -22,6 +22,7 @@ public class ApiCallLogDTO  {
     private Long useTime;
     private Integer status;
     private String errorMsg;
+    private Integer httpStatusCode;
     private LocalDateTime createTime;
 
 }

@@ -3,10 +3,12 @@ import type { Result } from '@/utils/request'
 
 export const adminApi = {
   // 用户管理
-  getUserList: (pageNum: number, pageSize: number) => {
+  getUserList: (pageNum: number, pageSize: number, keyword?: string, role?: string) => {
     const params = new URLSearchParams()
     params.append('pageNum', pageNum.toString())
     params.append('pageSize', pageSize.toString())
+    if (keyword) params.append('keyword', keyword)
+    if (role) params.append('role', role)
     return request.post<Result>('/user/selectPage', params)
   },
 

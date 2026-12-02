@@ -32,11 +32,20 @@ public class ApiInterface {
     private Integer retryCount;     // 失败重试次数
     private Integer pricingType;    // 计费类型 1=按次 2=包月
     private Integer urlType;        // 1=内部路径(/api/xxx) 2=外部全URL(http://...)
+    private String externalUrl;     // 外部接口真实地址(url_type=2 时由网关代理转发到这里)，url_type=1 时为 null
     private Integer dailyLimit;     // 每日调用上限，null=不限
     private String responseType;    // 返回类型
     private Integer isOfficial;     // 1=官方 0=用户发布
 
-    private Integer status;         // 0下架 1上架
+    private Integer agentEnabled;   // 是否允许 Agent 发现并调用
+    private String toolName;        // Agent Tool 名称
+    private String toolDescription; // Agent Tool 描述
+    private String inputSchema;     // JSON Schema
+    private Integer riskLevel;      // 0=只读 1=低风险 2=高风险
+    private Integer needApproval;   // 高风险操作是否需要人工审批
+
+    private Integer status;         // 0下架/已拒绝 1上架 2待审核（urlType=2 上架前必经） 3草稿
+    private String reviewComment;   // 审核意见（驳回原因；通过/重新提交时清空）
     private LocalDateTime createTime;
 
     @TableField(exist = false)

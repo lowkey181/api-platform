@@ -36,12 +36,33 @@ public class ApiInterfaceController {
         return apiInterfaceService.delete(id);
     }
 
+    /**
+     * 管理员审核外部接口（urlType=2 上架前必经）。
+     * approve=true 上架(status=1)；approve=false 驳回(status=0)，reason 必填并落库供发布者查看。
+     */
+    @PostMapping("/review")
+    public Result review(@RequestParam Integer id,
+                         @RequestParam Boolean approve,
+                         @RequestParam(required = false) String reason) {
+        return apiInterfaceService.review(id, approve, reason);
+    }
+
+    /**
+     * 作者重新提交审核：被驳回/已下架的外部接口重新进入待审核(status=2)。
+     */
+    @PostMapping("/resubmit")
+    public Result resubmit(@RequestParam Integer id) {
+        return apiInterfaceService.resubmit(id);
+    }
+
     @RequestMapping("/selectPage")
     public Result selectPage(@RequestParam(defaultValue = "1") Integer pageNum,
                              @RequestParam(defaultValue = "10") Integer pageSize,
                              @RequestParam(required = false) Integer status,
-                             @RequestParam(required = false) Long authorId) {
-        return apiInterfaceService.selectPage(pageNum, pageSize, status, authorId);
+                             @RequestParam(required = false) Long authorId,
+                             @RequestParam(required = false) String keyword,
+                             @RequestParam(required = false) Integer urlType) {
+        return apiInterfaceService.selectPage(pageNum, pageSize, status, authorId, keyword, urlType);
     }
 
     @GetMapping("/{id}")
@@ -59,13 +80,20 @@ public class ApiInterfaceController {
         ));
     }
 
+    /**
+     * 保存接口的一类参数，并返回 Service 的处理结果。
+     *
+     * @param paramType 参数类别；未传时从首条参数推断。清空参数时必须显式传入
+     * @param params    参数列表；空列表表示清空该类别
+     */
     @PostMapping("/params/{interfaceId}")
     public Result saveParams(@PathVariable Long interfaceId,
-                             @RequestBody List<ApiInterfaceParam> params) {
-        for (ApiInterfaceParam p : params) {
-            p.setInterfaceId(interfaceId);
+                             @RequestParam(value = "paramType", required = false) String paramType,
+                             @RequestBody(required = false) List<ApiInterfaceParam> params) {
+        String type = (paramType == null || paramType.isBlank()) ? null : paramType.trim();
+        if (type == null && params != null && !params.isEmpty()) {
+            type = params.get(0) == null ? null : params.get(0).getParamType();
         }
-        apiInterfaceParamService.saveParams(interfaceId, params);
-        return Result.ok("参数保存成功");
+        return apiInterfaceParamService.saveParams(interfaceId, type, params);
     }
 }

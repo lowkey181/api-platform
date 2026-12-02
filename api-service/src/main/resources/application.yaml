@@ -9,3 +9,17 @@ spring:
         group: DEFAULT_GROUP
 server:
   port: 9003
+  # 错误回显收敛：异常信息不下发客户端（防堆栈/内部细节泄露）
+  error:
+    include-message: never
+    include-binding-errors: never
+
+# 免费第三方接口（无需密钥）的基础地址，可在此统一维护/替换
+free-api:
+  open-meteo: https://api.open-meteo.com/v1/forecast
+  dog: https://dog.ceo/api/breeds/image/random
+  cat-fact: https://catfact.ninja/fact
+  agify: https://api.agify.io
+  users: https://jsonplaceholder.typicode.com/users
+  joke: https://official-joke-api.appspot.com/random_joke
+  yes-no: https://yesno.wtf/api

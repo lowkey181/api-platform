@@ -60,7 +60,7 @@ api/
 - Node.js 18+
 
 ### 2. 数据库配置
-导入 `api-admin` 目录下的 SQL 文件（如有），并修改各模块 `src/main/resources/application.yaml` 中的数据库连接信息。
+新环境先创建 `api_platform` 并导入基线脚本；已有环境只应用尚未执行的增量 SQL。再配置各模块数据库连接信息。不要把新环境初始化脚本直接用于已有数据库。
 
 ### 3. 启动顺序
 1. 启动 **Redis** 和 **RabbitMQ**。

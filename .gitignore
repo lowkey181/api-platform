@@ -1,0 +1,72 @@
+# =============================================================================
+# 环境变量与密钥
+# -----------------------------------------------------------------------------
+# 支付宝正式环境的应用私钥、公钥等只能放在 .env 中由环境变量注入，
+# 不要写进 application.yaml / docker-compose.yml（后者已被 .gitleaks.toml 白名单放行，
+# 密钥写进去不会被密钥扫描拦住）。
+# =============================================================================
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# 运行日志（可能含订单号、回调参数等敏感信息）
+# 注意：必须写成 logs/ 而不是 logs/*.log —— 后者只匹配仓库根目录下的 logs/，
+# 各模块的 api-admin/logs/ 完全不会被忽略。
+logs/
+**/logs/
+*.log
+*.gz
+
+# =============================================================================
+# IDE 与编辑器
+# -----------------------------------------------------------------------------
+.idea/
+.vscode/
+*.iml
+*.iws
+*.ipr
+
+# WorkBuddy 会话数据（memory / tmp 探针等，与项目源码无关，且禁止删除）
+.workbuddy/
+
+# 系统文件
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 本地配置与备份（含真实凭证，禁止提交）
+application-local.yaml
+.local-config/
+
+# 构建产物 / 依赖 / IDE 输出
+out/
+target/
+demo/lib/
+api-demo01/lib/
+api-web-vue/chrome-shot.png
+api-web-vue/lighthouse-report.json
+
+# 个人材料与 AI 生成文档（不进入公开仓库）
+简历-*/
+简历-*.html
+简历-*.pdf
+INTERVIEW_*.md
+BEISEN_*.html
+AGENT_MODULE_INTERVIEW_QA.html
+PROJECT_DEEP_DIVE.html
+CODE_*.md
+FRONTEND_*.md
+SECURITY_*.md
+SK_ONETIME_*.md
+DATABASE_SETUP.md
+CHUNK_UPLOAD_README.md
+api-agent/docs/
+api-agent/start.txt
+
+# 其他本地文件
+apiadmin/
+face-gbt35678-2017*.jpg
+sdk-java.zip
+sdk-javascript.zip
+sdk-python.zip

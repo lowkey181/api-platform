@@ -1,0 +1,39 @@
+# =============================================================================
+# API 开放平台 · gitleaks 密钥扫描配置
+# -----------------------------------------------------------------------------
+# 本地扫描：  gitleaks detect --source . --config .gitleaks.toml --redact
+# CI 中：     GitHub Actions 的 gitleaks-action 读取本文件（见 .github/workflows/ci.yml）
+#
+# 原则：默认规则全开（严格），只放行「构建产物 / 文档 / IDE / 演示用编排文件」，
+#       绝不整体放行业务源码目录，否则真密钥会被漏掉。
+#       若某条被误报（如测试桩里的长字符串），按 [allowlist].regexes 加「精确值」放行，
+#       不要为了压误报而放宽整目录。
+# =============================================================================
+
+title = "API 开放平台 gitleaks 规则"
+
+# 继承 gitleaks 官方默认规则集（覆盖 AWS / 各类 Token / 私钥 / 密码等）
+[extend]
+path = "default"
+
+# 全局白名单
+[allowlist]
+description = "构建产物 / 文档 / IDE / 演示用基础设施编排文件，不含业务源码密钥"
+paths = [
+  '''.*/target/.*''',                # Maven 构建产物
+  '''.*/out/.*''',                   # IDE 编译输出
+  '''.*/node_modules/.*''',          # 前端依赖
+  '''.*/\\.idea/.*''',               # IntelliJ 配置
+  '''.*/\\.vscode/.*''',             # VSCode 配置
+  '''.*/\\.workbuddy/.*''',          # 本地工作记忆（非源码）
+  '''.*\\.md$''',                    # 说明文档
+  '''(?i)docker-compose\\.ya?ml$''', # 演示用编排文件（含 root/guest/minioadmin 占位凭证）
+]
+# 精确放行：仅放行明确非密钥的固定值，绝不写宽松正则
+#   - 支付宝沙箱 app_id 仅是商户标识，非密钥
+#   - 以下为单元测试占位密钥（值本身无意义），避免通用规则误报阻断 CI
+regexes = [
+  '''(?i)9021000162606238''',            # 支付宝沙箱 app_id，商户标识非密钥
+  '''(?i)test-secret-key-not-real''',    # SignUtilTest 单元测试占位密钥
+  '''(?i)realSecret''',                  # SignFilterTest 单元测试占位密钥
+]

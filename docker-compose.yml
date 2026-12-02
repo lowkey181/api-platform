@@ -1,3 +1,10 @@
+# 服务端口仅绑定本机，网关作为对外入口。
+# 网关访问上游 API 需要公网出站；还应在宿主机或云防火墙阻止访问元数据和内网地址。
+# 以下 iptables 示例需按容器网段调整：
+# iptables -I DOCKER-USER -s 172.16.0.0/12 -d 169.254.169.254 -j DROP
+# iptables -I DOCKER-USER -s 172.16.0.0/12 -d 10.0.0.0/8 -j DROP
+# iptables -I DOCKER-USER -s 172.16.0.0/12 -d 192.168.0.0/16 -j DROP
+
 services:
   mysql:
     image: mysql:8.4
@@ -7,7 +14,7 @@ services:
       MYSQL_DATABASE: api_platform
       TZ: Asia/Shanghai
     ports:
-      - "3306:3306"
+      - "127.0.0.1:3306:3306"
     command: --default-authentication-plugin=mysql_native_password
     volumes:
       - mysql_data:/var/lib/mysql
@@ -16,7 +23,7 @@ services:
     image: redis:7.2
     container_name: api-redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
 
@@ -24,8 +31,8 @@ services:
     image: rabbitmq:3.13-management
     container_name: api-rabbitmq
     ports:
-      - "5672:5672"
-      - "15672:15672"
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
     environment:
       RABBITMQ_DEFAULT_USER: guest
       RABBITMQ_DEFAULT_PASS: guest
@@ -40,8 +47,8 @@ services:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: minioadmin
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
     volumes:
       - minio_data:/data
 
@@ -52,9 +59,9 @@ services:
       MODE: standalone
       PREFER_HOST_MODE: hostname
     ports:
-      - "8848:8848"
-      - "9848:9848"
-      - "9849:9849"
+      - "127.0.0.1:8848:8848"
+      - "127.0.0.1:9848:9848"
+      - "127.0.0.1:9849:9849"
     volumes:
       - nacos_data:/home/nacos/data
 
@@ -70,8 +77,20 @@ services:
       - nacos
     environment:
       SPRING_PROFILES_ACTIVE: docker
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET must be set to a 32+ character value}
+      API_INTERNAL_TOKEN: ${API_INTERNAL_TOKEN:?API_INTERNAL_TOKEN must be set}
+      # 使用支付宝沙箱应用的凭据。
+      ALIPAY_APP_ID: ${ALIPAY_APP_ID:-}
+      ALIPAY_MERCHANT_PRIVATE_KEY: ${ALIPAY_MERCHANT_PRIVATE_KEY:-}
+      ALIPAY_PUBLIC_KEY: ${ALIPAY_PUBLIC_KEY:-}
+      # 配置为公网 HTTPS 地址，并路由到 api-admin 的 /alipay/notify。
+      ALIPAY_NOTIFY_URL: ${ALIPAY_NOTIFY_URL:-}
+      ALIPAY_RETURN_URL: ${ALIPAY_RETURN_URL:-}
+      # 默认使用沙箱网关；切换生产环境时同时更换网关地址和凭据。
+      ALIPAY_GATEWAY_URL: ${ALIPAY_GATEWAY_URL:-https://openapi-sandbox.dl.alipaydev.com/gateway.do}
+      ALIPAY_TIMEOUT_EXPRESS: ${ALIPAY_TIMEOUT_EXPRESS:-15m}
     ports:
-      - "9002:9002"
+      - "127.0.0.1:9002:9002"
 
   api-service:
     build:
@@ -80,7 +99,7 @@ services:
     depends_on:
       - nacos
     ports:
-      - "9003:9003"
+      - "127.0.0.1:9003:9003"
 
   api-gateway:
     build:
@@ -95,6 +114,12 @@ services:
       - api-service
     environment:
       SPRING_PROFILES_ACTIVE: docker
+      API_INTERNAL_TOKEN: ${API_INTERNAL_TOKEN:?API_INTERNAL_TOKEN must be set}
+      # 出站策略默认只允许 HTTPS 443；需要 HTTP 上游时取消下面两行的注释。
+      # API_GATEWAY_EGRESS_ALLOWED_SCHEMES: "https,http"
+      # API_GATEWAY_EGRESS_ALLOWED_PORTS: "443,80"
+      # 可选域名白名单；启用后仅允许列表中的域名及其子域名。
+      # API_GATEWAY_EGRESS_DOMAIN_ALLOWLIST: "api.open-meteo.com,dog.ceo"
     ports:
       - "8090:8090"
 

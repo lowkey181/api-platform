@@ -1,0 +1,94 @@
+# CI 流程：编译、测试、检查覆盖率并扫描密钥。
+# 各 Maven 模块独立构建，仓库没有父 POM。
+name: CI
+
+on:
+  push:
+    branches: [main, master, dev]
+  pull_request:
+    branches: [main, master]
+
+# 同一分支只保留最新一次运行，避免重复消耗 runner
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # 构建前扫描密钥。
+  gitleaks:
+    name: "🔐 门禁⑥ 密钥扫描 (gitleaks)"
+    runs-on: ubuntu-latest
+    steps:
+      - name: 拉取代码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # 留着无妨；当前用 --no-git 只扫工作区
+      - name: 运行 gitleaks 扫描工作区密钥
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITLEAKS_CONFIG: .gitleaks.toml
+          GITLEAKS_ENABLE_NOGIT: "true"          # 只扫当前工作区（PR 合入后的代码），不扫历史
+          GITLEAKS_FAIL_ON_ERROR: "true"         # 发现密钥 → 任务失败（阻断合并）
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
+
+  # 编译各服务模块。
+  compile:
+    name: "🏗️ 门禁① 编译 (${{ matrix.module }})"
+    needs: gitleaks
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [api-gateway, api-admin, api-service]
+    steps:
+      - uses: actions/checkout@v4
+      - name: 配置 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      - name: 编译 ${{ matrix.module }}（含 test-compile）
+        run: mvn -B -q -f ${{ matrix.module }}/pom.xml compile test-compile
+
+  # 运行单元测试和切片测试，并在 verify 阶段检查 JaCoCo 覆盖率。
+  # 集成测试需要 Docker，单独运行。
+  test-and-coverage:
+    name: "🧪 门禁②③⑤ 单测/切片 + 覆盖率 (${{ matrix.module }})"
+    needs: compile
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [api-gateway, api-admin]   # api-service 暂无覆盖率测试。
+    steps:
+      - uses: actions/checkout@v4
+      - name: 配置 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      - name: 单元测试 + 切片/组件测试 + JaCoCo 覆盖率门禁
+        run: mvn -B -f ${{ matrix.module }}/pom.xml verify -Pcoverage -Dtest='!*IntegrationTest'
+
+  # 使用 Testcontainers 运行集成测试，需要 Docker。
+  integration:
+    name: "🔌 门禁④ 集成测试 (Testcontainers)"
+    needs: compile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 配置 JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      - name: 校验 Docker 可用（Testcontainers 依赖）
+        run: docker version
+      - name: 运行集成测试（真连基础设施 + WireMock 隔离外网）
+        run: mvn -B -f api-admin/pom.xml test -Dtest='ApiAdminIntegrationTest'

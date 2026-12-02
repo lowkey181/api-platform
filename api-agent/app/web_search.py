@@ -9,7 +9,7 @@ load_dotenv()
 
 
 async def web_search(query: str, max_results: int = 5, **_kwargs) -> dict[str, Any]:
-    """Search the public web through Tavily and return source snippets for the LLM."""
+    """通过 Tavily 搜索公开网络，并返回源文本片段供大语言模型（LLM）使用。"""
     api_key = os.getenv("TAVILY_API_KEY")
     if not api_key or api_key == "your_tavily_api_key":
         return {"status": 503, "message": "未配置 TAVILY_API_KEY，暂时无法联网搜索"}

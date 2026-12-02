@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -7,7 +8,7 @@ from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
-from .agent import approve_task, run_agent
+from .agent import approve_task, reject_approval, run_agent
 from .env_util import int_env
 from .identity import resolve_user
 from .logging_setup import configure_logging
@@ -17,6 +18,7 @@ from .task_store import (create_conversation, get_conversation, get_task, list_c
 from .tools import execute_tool
 
 configure_logging()
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="API Agent")
 
@@ -203,7 +205,10 @@ async def run_agent_stream_api(request: AgentRequest, authorization: str | None 
                                      conversation_id, progress_callback=progress)
             await queue.put({"type": "completed", "result": result})
         except Exception as error:
-            await queue.put({"type": "error", "message": str(error)})
+            logger.exception("Agent 流式任务异常: taskId=%s", task_id_holder["id"])
+            detail = str(error).strip()
+            message = detail[:300] if detail else f"{type(error).__name__}（无详细错误信息，请查看 api-agent 日志）"
+            await queue.put({"type": "error", "message": message})
         finally:
             if task_id_holder["id"]:
                 fail_task_if_running(task_id_holder["id"], "流式连接中断或 Agent 执行异常，任务已终止。")
@@ -247,6 +252,15 @@ async def approve_agent_task(task_id: str, authorization: str | None = Header(de
     user = await current_user(authorization)
     try:
         return {"status": "completed", "result": await approve_task(task_id, user["id"], authorization, user)}
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+@app.post("/agent/tasks/{task_id}/reject")
+async def reject_agent_task(task_id: str, authorization: str | None = Header(default=None)):
+    user = await current_user(authorization)
+    try:
+        return {"status": "rejected", "result": await reject_approval(task_id, user["id"])}
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error))
 

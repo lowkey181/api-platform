@@ -110,14 +110,27 @@ def build_tool_definitions(dynamic_tools=None, include_platform_tools=True):
 
 async def invoke_dynamic_tool(item, arguments, approved=False, authorization: str | None = None,
                               user_context: dict | None = None):
-    is_admin_internal = bool((user_context or {}).get("is_admin")) and item.get("urlType", 1) != 2
-    if item.get("needApproval") and not approved and not is_admin_internal:
+    if item.get("needApproval") and not approved:
         return {"status": 202, "approval_required": True,
-                "message": "该操作需要确认，Agent 未执行接口。", "tool": item["name"]}
+                "message": "该操作需要确认，Agent 未执行接口。", "tool": item["name"],
+                "interfaceId": item.get("interfaceId"),
+                "interfaceName": item.get("interfaceName"),
+                "method": item.get("method"), "url": item.get("url"),
+                "description": item.get("description")}
     if item.get("interfaceId"):
-        return await call_gateway(path="/api/agent/tools/invoke", method="POST",
-                                  params={"interfaceId": item["interfaceId"]}, body=arguments,
-                                  authorization=authorization)
+        response = await call_gateway(path="/api/agent/tools/invoke", method="POST",
+                                      params={"interfaceId": item["interfaceId"]}, body=arguments,
+                                      authorization=authorization)
+        # api-admin 返回 HTTP 200 包装体，但实际接口状态在 JSON 的 status 字段中；
+        # 解包它，避免把内部的 4xx/5xx 当成成功结果吞掉。
+        if response.get("status") == 200 and isinstance(response.get("data"), str):
+            try:
+                payload = json.loads(response["data"])
+                if isinstance(payload, dict) and isinstance(payload.get("status"), int):
+                    return payload
+            except json.JSONDecodeError:
+                pass
+        return response
     path = item.get("url", "")
     # 兜底分支只走相对路径：完整 URL 说明缺少 interfaceId，直调网关拼不出合法目标，直接拒掉。
     if "://" in path:

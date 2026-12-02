@@ -332,6 +332,37 @@ def finish_task(task_id, status, answer, pending_tool=None, pending_arguments=No
         _release(db)
 
 
+def claim_task_approval(user_id, task_id):
+    """Atomically claim a pending approval so concurrent clicks cannot execute a tool twice."""
+    db = _connect()
+    try:
+        with db.cursor() as cur:
+            cur.execute("""UPDATE agent_task SET status='approving',updated_at=%s
+                WHERE id=%s AND user_id=%s AND status='approval_required'""",
+                        (_now(), task_id, user_id))
+            claimed = cur.rowcount == 1
+        db.commit()
+        return claimed
+    finally:
+        _release(db)
+
+
+def reject_task_approval(user_id, task_id, answer):
+    """Finish a pending task as rejected; do not overwrite a simultaneous approval."""
+    db = _connect()
+    try:
+        with db.cursor() as cur:
+            cur.execute("""UPDATE agent_task SET status='rejected',answer=%s,pending_tool=NULL,
+                pending_arguments=NULL,updated_at=%s
+                WHERE id=%s AND user_id=%s AND status='approval_required'""",
+                        (answer, _now(), task_id, user_id))
+            rejected = cur.rowcount == 1
+        db.commit()
+        return rejected
+    finally:
+        _release(db)
+
+
 def fail_task_if_running(task_id, answer):
     db = _connect()
     try:
@@ -354,12 +385,16 @@ def cleanup_stale_tasks(user_id=None, max_age_seconds=600):
         with db.cursor() as cur:
             if user_id is None:
                 cur.execute("""UPDATE agent_task SET status='failed',
-                    answer='任务超过允许等待时间，已自动终止。',updated_at=%s
-                    WHERE status='running' AND updated_at < %s""", (_now(), cutoff))
+                    answer=CASE WHEN status='approving'
+                        THEN '确认执行过程超时，接口结果可能未知，请先检查调用记录。'
+                        ELSE '任务超过允许等待时间，已自动终止。' END,updated_at=%s
+                    WHERE status IN ('running','approving') AND updated_at < %s""", (_now(), cutoff))
             else:
                 cur.execute("""UPDATE agent_task SET status='failed',
-                    answer='任务超过允许等待时间，已自动终止。',updated_at=%s
-                    WHERE user_id=%s AND status='running' AND updated_at < %s""",
+                    answer=CASE WHEN status='approving'
+                        THEN '确认执行过程超时，接口结果可能未知，请先检查调用记录。'
+                        ELSE '任务超过允许等待时间，已自动终止。' END,updated_at=%s
+                    WHERE user_id=%s AND status IN ('running','approving') AND updated_at < %s""",
                             (_now(), user_id, cutoff))
         db.commit()
     finally:

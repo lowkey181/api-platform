@@ -1,0 +1,10 @@
+{
+  "name": "@api-platform/client",
+  "version": "0.1.0",
+  "description": "Official Node.js SDK for the API platform gateway",
+  "type": "module",
+  "main": "./index.js",
+  "exports": ".",
+  "engines": { "node": ">=18" },
+  "files": ["index.js", "README.md", "LICENSE"]
+}

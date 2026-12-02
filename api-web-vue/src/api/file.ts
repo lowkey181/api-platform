@@ -29,7 +29,7 @@ export const fileApi = {
         'Content-Type': 'multipart/form-data'
       }
     })
-    return res.data
+    return res
   },
 
   /**
@@ -48,7 +48,7 @@ export const fileApi = {
         'Content-Type': 'multipart/form-data'
       }
     })
-    return res.data
+    return res
   },
 
   /**
@@ -100,5 +100,8 @@ export const fileApi = {
     return request.put<Result>('/api/file/rename', null, {
       params: { oldObjectName, newFileName }
     })
+  },
+  downloadSdk(url: string) {
+    return request.get<Blob>(url, { responseType: 'blob' })
   },
 }

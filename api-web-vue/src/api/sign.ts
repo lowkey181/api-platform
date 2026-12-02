@@ -28,6 +28,6 @@ export const signApi = {
     if (accessKey) body.accessKey = accessKey
     if (timestamp) body.timestamp = timestamp
     if (nonce) body.nonce = nonce
-    return signService.post<Result>('/sign/generate', body)
+    return signService.post<Result<any>>('/sign/generate', body) as unknown as Promise<Result<any>>
   },
 }

@@ -8,6 +8,7 @@
         :on-success="handleSuccess"
         :on-error="handleError"
         :before-upload="beforeUpload"
+        :on-preview="handlePreview"
         :on-remove="handleRemove"
         :multiple="multiple"
         :limit="limit"
@@ -64,7 +65,7 @@ const previewUrl = ref('')
 const fileMd5Map = ref<Map<string, string>>(new Map())
 
 const uploadUrl = computed(() => {
-  return import.meta.env.VITE_API_BASE_URL + '/api/file/upload'
+  return '/api/api/file/upload'
 })
 
 const headers = computed(() => {
@@ -120,63 +121,51 @@ const beforeUpload: UploadProps['beforeUpload'] = async (file) => {
     return false
   }
 
-  // 可选：额外验证压缩包扩展名
-  const fileName = file.name.toLowerCase()
-  const allowedCompressedExtensions = ['.zip', '.rar', '.7z', '.gz', '.tar', '.tgz']
-  const hasAllowedExtension = allowedCompressedExtensions.some(ext => fileName.endsWith(ext))
-
-  if (hasAllowedExtension && file.size > props.maxFileSize) {
-    ElMessage.error('压缩包大小不能超过 50MB')
-    return false
-  }
-
-  // 计算文件 MD5（用于秒传）
+  // 计算文件 MD5（用于秒传）；失败不影响上传，后端会重新计算
   try {
     ElMessage.info('正在计算文件指纹...')
-    const md5 = await calculateFileMD5(file as File)
-    fileMd5Map.value.set('current', md5)
-    console.log('文件 MD5:', md5)
+    fileMd5Map.value.set('current', await calculateFileMD5(file as File))
   } catch (error) {
-    console.error('MD5 计算失败:', error)
-    // MD5 计算失败不影响上传，后端会重新计算
+    console.warn('MD5 计算失败，跳过秒传', error)
   }
 
   return true
 }
 
-
-const handleSuccess = (response: any, file: UploadUserFile) => {
-  console.log('上传成功：', response)
-  if (response.code === 200|| response.) {
-    console.log('秒传成功！文件已存在')
-    ElMessage.success('秒传成功！文件已存在')
-    if (response.isQuickUpload) {
-      ElMessage.success('秒传成功！文件已存在')
-    } else {
-      ElMessage.success('上传成功')
-    }
-    const urls = fileList.value.map(f => f.url).filter(Boolean) as string[]
-    emit('update:modelValue', props.multiple ? urls : urls[0])
-  } else {
-    ElMessage.error(response.message || '上传失败')
-  }
-}
-
-const handleError = () => {
-  ElMessage.error('上传失败')
-}
-
-const handleRemove: UploadProps['onRemove'] = () => {
+const emitUrls = () => {
   const urls = fileList.value.map(f => f.url).filter(Boolean) as string[]
   emit('update:modelValue', props.multiple ? urls : urls[0])
 }
 
-const handlePreview = (file: UploadUserFile) => {
-  if (file.url) {
-    previewUrl.value = file.url
-    dialogVisible.value = true
+const handleSuccess = (response: any, file: UploadUserFile) => {
+  if (response?.code !== 200) {
+    ElMessage.error(response?.msg || response?.message || '上传失败')
+    return
   }
+  // 回填地址，否则 v-model 拿不到刚上传的 URL
+  const url = typeof response.data === 'string' ? response.data : ''
+  if (url) file.url = url
+  ElMessage.success(response?.isQuickUpload ? '秒传成功，文件已存在' : '上传成功')
+  emitUrls()
 }
+
+const handleError = (error: any) => {
+  const message = error?.response?.data?.msg || error?.response?.data?.message
+  ElMessage.error(message || '上传失败')
+}
+
+const handleRemove: UploadProps['onRemove'] = () => {
+  emitUrls()
+}
+
+// 预览：点击已上传的缩略图时打开
+const handlePreview: UploadProps['onPreview'] = (file) => {
+  const url = typeof file.url === 'string' ? file.url : ''
+  if (!url) return
+  previewUrl.value = url
+  dialogVisible.value = true
+}
+
 </script>
 
 <style scoped>

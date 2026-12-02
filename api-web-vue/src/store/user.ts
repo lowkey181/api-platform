@@ -21,6 +21,8 @@ export const useUserStore = defineStore('user', () => {
 
   const isLoggedIn = computed(() => !!token.value)
   const isAdmin = computed(() => userInfo.value.role === 'ADMIN')
+  const userId = computed(() => userInfo.value.id ?? userInfo.value.userId)
+  const username = computed(() => userInfo.value.username ?? '')
 
   function setToken(newToken: string) {
     token.value = newToken
@@ -44,6 +46,8 @@ export const useUserStore = defineStore('user', () => {
     userInfo,
     isLoggedIn,
     isAdmin,
+    userId,
+    username,
     setToken,
     setUserInfo,
     logout,

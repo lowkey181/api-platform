@@ -44,7 +44,7 @@
             <div class="file-preview">
               <img
                 v-if="isImage(row.fileUrl)"
-                :src="row.fileUrl"
+                :src="safeMediaUrl(row.fileUrl)"
                 alt="预览"
                 style="width: 50px; height: 50px; object-fit: cover; cursor: pointer"
                 @click="previewFile(row.fileUrl)"
@@ -58,7 +58,7 @@
               >
                 <VideoCamera />
               </el-icon>
-              <el-icon v-else size="40" color="#909399">
+              <el-icon v-else size="40" color="var(--faint)">
                 <Document />
               </el-icon>
             </div>
@@ -92,7 +92,7 @@
 
         <el-table-column label="操作" width="320" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" @click="previewFile(row.fileUrl)" v-if="isImage(row.fileUrl)||isVideo(row.fileUrl)||isPdf(row.fileUrl)">
+            <el-button link type="primary" @click="previewFile(row.fileUrl)" v-if="canPreview(row.fileUrl)">
               预览
             </el-button>
             <el-button link type="primary" @click="downloadFile(row.fileUrl)">
@@ -111,6 +111,12 @@
         </el-table-column>
       </el-table>
 
+      <el-empty
+        v-if="!loading && fileList.length === 0"
+        description="还没有文件，点右上角上传一个"
+        :image-size="90"
+      />
+
       <!-- 分页 -->
       <div class="pagination-section">
         <el-pagination
@@ -127,14 +133,15 @@
 
     <!-- 预览对话框 -->
     <el-dialog v-model="previewVisible" title="文件预览" width="80%">
-      <div v-if="isImage(previewUrl)" class="preview-image">
-        <img :src="previewUrl" alt="预览" style="max-width: 100%" />
+      <div v-if="previewKind === 'image'" class="preview-image">
+        <img :src="previewSafeUrl" alt="预览" style="max-width: 100%" />
       </div>
-      <div v-else-if="isVideo(previewUrl)" class="preview-video">
-        <video :src="previewUrl" controls style="width: 100%"></video>
+      <div v-else-if="previewKind === 'video'" class="preview-video">
+        <video :src="previewSafeUrl" controls style="width: 100%"></video>
       </div>
-      <div v-else-if="isPdf(previewUrl)" class="preview-pdf">
-        <iframe :src="previewUrl" width="100%" height="600px" style="border: none"></iframe>
+      <div v-else-if="previewKind === 'pdf'" class="preview-pdf">
+        <!-- sandbox 只放开同源，避免内联文档拿到页面上下文 -->
+        <iframe :src="previewSafeUrl" width="100%" height="600px" style="border: none" sandbox="allow-same-origin"></iframe>
       </div>
       <div v-else class="preview-other">
         <el-result icon="info" title="该文件类型不支持在线预览">
@@ -154,7 +161,10 @@
           <el-input v-model="currentFileName" disabled />
         </el-form-item>
         <el-form-item label="新文件名" required>
-          <el-input v-model="renameForm.newFileName" placeholder="请输入新文件名（保留扩展名）" />
+          <div class="rename-input">
+            <el-input v-model="renameForm.newFileName" placeholder="请输入新的文件名" />
+            <span v-if="renameExtension" class="rename-extension">{{ renameExtension }}</span>
+          </div>
         </el-form-item>
       </el-form>
       <template #footer>
@@ -166,10 +176,21 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Upload, VideoCamera, Document } from '@element-plus/icons-vue'
 import { fileApi, type FileInfo } from '@/api/file'
+import { copyText } from '@/utils/clipboard'
+import {
+  canPreview,
+  fileKind,
+  formatFileSize,
+  getFileTypeName,
+  isImage,
+  isVideo,
+  openFile,
+  safeMediaUrl,
+} from '@/utils/file'
 
 const loading = ref(false)
 const fileList = ref<FileInfo[]>([])
@@ -178,9 +199,14 @@ const pageSize = ref(20)
 const total = ref(0)
 const previewVisible = ref(false)
 const previewUrl = ref('')
+
+// 预览地址统一走协议白名单，挡掉 javascript: / data: 之类的串
+const previewSafeUrl = computed(() => safeMediaUrl(previewUrl.value))
+const previewKind = computed(() => fileKind(previewUrl.value))
 const renameVisible = ref(false)
 const renameLoading = ref(false)
 const currentFileName = ref('')
+const renameExtension = ref('')
 const renameForm = reactive({
   oldObjectName: '',
   newFileName: ''
@@ -206,7 +232,7 @@ const loadFiles = async () => {
       fileList.value = res.data.list
       total.value = res.data.total
     } else {
-      ElMessage.error(res.message || '加载文件列表失败')
+      ElMessage.error(res.msg || '加载文件列表失败')
     }
   } catch (error) {
     ElMessage.error('加载文件列表失败')
@@ -222,106 +248,26 @@ const resetFilter = () => {
   loadFiles()
 }
 
-// 格式化文件大小
-const formatFileSize = (bytes?: number) => {
-  if (!bytes) return '-'
-  if (bytes < 1024) return bytes + ' B'
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(2) + ' KB'
-  if (bytes < 1024 * 1024 * 1024) return (bytes / 1024 / 1024).toFixed(2) + ' MB'
-  return (bytes / 1024 / 1024 / 1024).toFixed(2) + ' GB'
-}
-
-// 获取文件类型名称
-const getFileTypeName = (fileType?: string ,fileUrl?: string) => {
-  // 优先从 URL 扩展名判断
-  if (fileUrl) {
-    const url = fileUrl.toLowerCase()
-    if (url.endsWith('.pdf')) return 'PDF'
-    if (url.endsWith('.doc') || url.endsWith('.docx')) return 'DOCX'
-    if (url.endsWith('.ppt') || url.endsWith('.pptx')) return 'PPT'
-    if (url.endsWith('.xls') || url.endsWith('.xlsx')) return 'Excel'
-    if (url.endsWith('.jpg') || url.endsWith('.jpeg')) return 'JPG'
-    if (url.endsWith('.png')) return 'PNG'
-    if (url.endsWith('.gif')) return 'GIF'
-    if (url.endsWith('.mp4')) return 'MP4'
-    if (url.endsWith('.avi')) return 'AVI'
-    if (url.endsWith('.zip')) return 'ZIP'
-    if (url.endsWith('.rar')) return 'RAR'
-    if (url.endsWith('.7z')) return '7Z'
-    if (url.endsWith('.txt')) return 'TXT'
-    if (url.endsWith('.jar')) return 'JAR'
-  }
-  if (!fileType) return '未知'
-
-  if (fileType.includes('image')) {
-    const ext = fileType.split('/')[1]
-    return ext ? ext.toUpperCase() : '图片'
-  }
-  if (fileType.includes('video')) {
-    const ext = fileType.split('/')[1]
-    return ext ? ext.toUpperCase() : '视频'
-  }
-  if (fileType.includes('zip') || fileType.includes('compressed')) {
-    return '压缩包'
-  }
-  if (fileType.includes('audio')) {
-    const ext = fileType.split('/')[1]
-    return ext ? ext.toUpperCase() : '音频'
-  }
-  if (fileType.includes('docx')) {
-    return '文档'
-  }
-  if (fileType.includes('pdf')) {
-    return 'PDF'
-  }
-  if (fileType.includes('text')) {
-    return '文本'
-  }
-  return fileType
-}
-
-// 判断是否为图片
-const isImage = (url: string) => {
-  const imageExtensions = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp']
-  return imageExtensions.some(ext => url.toLowerCase().endsWith(ext))
-}
-
-// 判断是否为视频
-const isVideo = (url: string) => {
-  const videoExtensions = ['.mp4', '.avi', '.mov', '.wmv', '.flv']
-  return videoExtensions.some(ext => url.toLowerCase().endsWith(ext))
-}
-// 判断是否为 PDF
-const isPdf = (url: string) => {
-  return url.toLowerCase().endsWith('.pdf')
-}
-const isPpt = (url: string) => {
-  return url.toLowerCase().endsWith('.ppt') || url.toLowerCase().endsWith('.pptx')
-}
-const isWord = (url: string) => {
-  return url.toLowerCase().endsWith('.doc') || url.toLowerCase().endsWith('.docx')
-}
-// 预览文件
+// 预览文件：图片 / 视频 / PDF 走弹窗，其余类型直接下载
 const previewFile = (url: string) => {
-  // 如果是图片、视频或 PDF，打开预览对话框
-  if (isImage(url) || isVideo(url) || isPdf(url)) {
+  if (canPreview(url)) {
     previewUrl.value = url
     previewVisible.value = true
-  } else {
-    // 其他类型（如 DOCX、PPTX）直接下载
-    downloadFile(url)
+    return
   }
+  downloadFile(url)
 }
 
-// 下载文件
+// 下载文件（新标签页打开，并断开 window.opener）
 const downloadFile = (url: string) => {
-  window.open(url, '_blank')
+  if (!openFile(url)) ElMessage.error('文件地址无效，无法打开')
 }
 
 // 复制 URL
-const copyUrl = (url: string) => {
-  navigator.clipboard.writeText(url)
-  ElMessage.success('复制成功')
+const copyUrl = async (url: string) => {
+  const ok = await copyText(url)
+  if (ok) ElMessage.success('复制成功')
+  else ElMessage.error('复制失败，请手动复制')
 }
 
 // 打开重命名对话框
@@ -331,9 +277,9 @@ const openRenameDialog = (row: FileInfo) => {
   // 新文件名输入框显示原文件名（不含路径），让用户修改
   const fileName = row.fileName || extractFileName(row.objectName || '')
   currentFileName.value = fileName
-  const houzhui = fileName.lastIndexOf('.')
-  const extensionWithDot = houzhui === -1 ? '' : fileName.substring(houzhui);
-  renameForm.newFileName = extensionWithDot|| ''
+  const dotIndex = fileName.lastIndexOf('.')
+  renameExtension.value = dotIndex === -1 ? '' : fileName.substring(dotIndex)
+  renameForm.newFileName = dotIndex === -1 ? fileName : fileName.substring(0, dotIndex)
   renameVisible.value = true
 }
 
@@ -355,7 +301,12 @@ const submitRename = async () => {
   
   renameLoading.value = true
   try {
-    await fileApi.renameFile(renameForm.oldObjectName, renameForm.newFileName)
+    const baseName = renameForm.newFileName.trim()
+    if (!baseName || /[\\/:*?"<>|]/.test(baseName)) {
+      ElMessage.error('文件名不能为空且不能包含 \\/:*?"<>|')
+      return
+    }
+    await fileApi.renameFile(renameForm.oldObjectName, `${baseName}${renameExtension.value}`)
     ElMessage.success('重命名成功')
     renameVisible.value = false
     loadFiles() // 重新加载文件列表
@@ -374,17 +325,18 @@ const deleteFile = async (row: FileInfo) => {
       cancelButtonText: '取消',
       type: 'warning'
     })
+  } catch {
+    return // 用户取消
+  }
 
+  try {
     // 调用删除接口（同时删除 MinIO 和数据库记录）
     await fileApi.deleteFile(row.fileUrl!)
-    
-    // 从列表中移除
-    fileList.value = fileList.value.filter(f => f.id !== row.id)
-    total.value--
-    
     ElMessage.success('删除成功')
-  } catch (error) {
-    // User cancelled
+    // 重新拉当前页，避免本地删除后分页数据错位
+    loadFiles()
+  } catch (error: any) {
+    ElMessage.error(error?.message || '删除失败')
   }
 }
 
@@ -394,6 +346,9 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.rename-input { display: flex; align-items: center; width: 100%; }
+.rename-input .el-input { flex: 1; }
+.rename-extension { padding: 0 10px; color: #64748b; white-space: nowrap; }
 .file-manage-container {
   padding: 20px;
 }

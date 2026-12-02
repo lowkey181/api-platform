@@ -1,7 +1,47 @@
+@import url('/fonts/fonts.css');
+
 :root {
-  font-family: system-ui, Avenir, Helvetica, Arial, sans-serif;
-  line-height: 1.5;
+  font-family: "IBM Plex Sans", "PingFang SC", "Hiragana Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  line-height: 1.6;
   font-weight: 400;
+
+  /* Gateway Switchboard — 接线台：亮底工作区 + 单条暗色仪器带 */
+  --paper: #ffffff;
+  --workspace: #f3f5f8;
+  --ink: #16202e;
+  --muted: #5b6b82;
+  --faint: #8595ad;
+  --line: #e2e8f0;
+  --line-strong: #cbd5e1;
+
+  --signal: #0e7c86;
+  --signal-ink: #0a5a61;
+  --signal-wash: #e6f2f3;
+
+  --pine: #18794e;
+  --pine-wash: #e6f4ec;
+  --amber: #b54708;
+  --amber-wash: #fef0e2;
+  --rust: #b42318;
+  --rust-wash: #fdecea;
+
+  --instrument: #16202e;
+  --instrument-ink: #e8eef5;
+  --instrument-muted: #9fb0c5;
+
+  --font-display: "Fraunces", "Noto Serif SC", serif;
+  --font-body: "IBM Plex Sans", "PingFang SC", "Hiragana Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --radius-card: 14px;
+  --radius-strip: 10px;
+  --radius-pill: 999px;
+
+  /* Element Plus 主色收敛到 signal，避免默认宝蓝模板感 */
+  --el-color-primary: var(--signal);
+  --el-color-success: var(--pine);
+  --el-color-warning: var(--amber);
+  --el-color-danger: var(--rust);
 
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -18,7 +58,9 @@ body {
   padding: 0;
   min-width: 320px;
   min-height: 100vh;
-  background-color: #f0f2f5;
+  background-color: var(--workspace);
+  color: var(--ink);
+  font-family: var(--font-body);
 }
 
 #app {
@@ -28,9 +70,144 @@ body {
 
 a {
   font-weight: 500;
-  color: #646cff;
+  color: var(--signal-ink);
   text-decoration: inherit;
 }
 a:hover {
-  color: #535bf2;
+  color: var(--signal);
+}
+
+:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.mono {
+  font-family: var(--font-mono);
+  font-feature-settings: "tnum" 1, "zero" 1;
+}
+
+.prose {
+  max-width: 68ch;
+}
+
+/* 卡片：安静容器，层级靠边线和间距，不靠统一大阴影 */
+.el-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  box-shadow: none;
+  background: var(--paper);
+}
+
+.el-card__header {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+}
+
+.el-card__body {
+  padding: 20px;
+}
+
+.el-button--primary {
+  --el-button-bg-color: var(--signal);
+  --el-button-border-color: var(--signal);
+  --el-button-hover-bg-color: var(--signal-ink);
+  --el-button-hover-border-color: var(--signal-ink);
+  --el-button-active-bg-color: var(--signal-ink);
+  --el-button-active-border-color: var(--signal-ink);
+}
+
+.page-header,
+.card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.page-title {
+  margin: 0;
+  color: var(--ink);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+
+.page-description {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  max-width: 68ch;
+}
+
+/* 方法语义：颜色编码真实含义，不是装饰 */
+.method-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.method-pill.is-get {
+  color: var(--pine);
+  background: var(--pine-wash);
+  border: 1px solid color-mix(in srgb, var(--pine) 28%, white);
+}
+.method-pill.is-post {
+  color: var(--amber);
+  background: var(--amber-wash);
+  border: 1px solid color-mix(in srgb, var(--amber) 28%, white);
+}
+.method-pill.is-other {
+  color: var(--signal-ink);
+  background: var(--signal-wash);
+  border: 1px solid color-mix(in srgb, var(--signal) 28%, white);
+}
+
+/* 记忆点：请求带 — 全站只在关键路径出现一次的暗色仪器条 */
+.request-strip {
+  background: var(--instrument);
+  color: var(--instrument-ink);
+  border-radius: var(--radius-strip);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  font-family: var(--font-mono);
+}
+.request-strip__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.request-strip__url {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--instrument-ink);
+}
+.request-strip__meta {
+  color: var(--instrument-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+@media (max-width: 680px) {
+  .el-card__body { padding: 16px; }
+  .page-header, .card-header { align-items: flex-start; flex-direction: column; }
+}
+
+/* 动效克制：只允许一次入场，尊重 reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
 }

@@ -20,7 +20,7 @@
             </el-select>
           </el-form-item>
           <el-form-item>
-            <el-button type="primary" @change="loadFiles">查询</el-button>
+            <el-button type="primary" @click="loadFiles">查询</el-button>
             <el-button @click="resetFilter">重置</el-button>
           </el-form-item>
         </el-form>
@@ -40,7 +40,7 @@
             <div class="file-preview">
               <img
                 v-if="isImage(row.fileUrl)"
-                :src="row.fileUrl"
+                :src="safeMediaUrl(row.fileUrl)"
                 alt="预览"
                 style="width: 50px; height: 50px; object-fit: cover; cursor: pointer"
                 @click="previewFile(row.fileUrl)"
@@ -54,7 +54,7 @@
               >
                 <VideoCamera />
               </el-icon>
-              <el-icon v-else size="40" color="#909399">
+              <el-icon v-else size="40" color="var(--faint)">
                 <Document />
               </el-icon>
             </div>
@@ -88,7 +88,7 @@
 
         <el-table-column label="操作" width="260" fixed="right">
           <template #default="{ row }">
-            <el-button link type="primary" @click="previewFile(row.fileUrl)" v-if="isImage(row.fileUrl)||isVideo(row.fileUrl)||isPdf(row.fileUrl)">
+            <el-button link type="primary" @click="previewFile(row.fileUrl)" v-if="canPreview(row.fileUrl)">
               预览
             </el-button>
             <el-button link type="primary" @click="downloadFile(row.fileUrl)">
@@ -100,6 +100,12 @@
           </template>
         </el-table-column>
       </el-table>
+
+      <el-empty
+        v-if="!loading && fileList.length === 0"
+        description="还没有文件，先去上传一个"
+        :image-size="90"
+      />
 
       <!-- 分页 -->
       <div class="pagination-section">
@@ -117,14 +123,15 @@
 
     <!-- 预览对话框 -->
     <el-dialog v-model="previewVisible" title="文件预览" width="80%">
-      <div v-if="isImage(previewUrl)" class="preview-image">
-        <img :src="previewUrl" alt="预览" style="max-width: 100%" />
+      <div v-if="previewKind === 'image'" class="preview-image">
+        <img :src="previewSafeUrl" alt="预览" style="max-width: 100%" />
       </div>
-      <div v-else-if="isVideo(previewUrl)" class="preview-video">
-        <video :src="previewUrl" controls style="width: 100%"></video>
+      <div v-else-if="previewKind === 'video'" class="preview-video">
+        <video :src="previewSafeUrl" controls style="width: 100%"></video>
       </div>
-      <div v-else-if="isPdf(previewUrl)" class="preview-pdf">
-        <iframe :src="previewUrl" width="100%" height="600px" style="border: none"></iframe>
+      <div v-else-if="previewKind === 'pdf'" class="preview-pdf">
+        <!-- sandbox 只放开同源脚本，避免内联文档拿到页面上下文 -->
+        <iframe :src="previewSafeUrl" width="100%" height="600px" style="border: none" sandbox="allow-same-origin"></iframe>
       </div>
       <div v-else class="preview-other">
         <el-result icon="info" title="该文件类型不支持在线预览">
@@ -140,10 +147,20 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { ElMessage } from 'element-plus'
 import { VideoCamera, Document } from '@element-plus/icons-vue'
 import { fileApi, type FileInfo } from '@/api/file'
+import { copyText } from '@/utils/clipboard'
+import {
+  canPreview,
+  fileKind,
+  formatFileSize,
+  getFileTypeName,
+  isImage,
+  isVideo,
+  safeMediaUrl,
+} from '@/utils/file'
 
 const loading = ref(false)
 const fileList = ref<FileInfo[]>([])
@@ -152,6 +169,10 @@ const pageSize = ref(20)
 const total = ref(0)
 const previewVisible = ref(false)
 const previewUrl = ref('')
+
+// 预览地址统一走协议白名单，挡掉 javascript: / data: 之类的串
+const previewSafeUrl = computed(() => safeMediaUrl(previewUrl.value))
+const previewKind = computed(() => fileKind(previewUrl.value))
 
 const filterForm = reactive({
   prefix: ''
@@ -164,9 +185,9 @@ const loadFiles = async () => {
     const res = await fileApi.listFiles({
       pageNum: pageNum.value,
       pageSize: pageSize.value,
-      prefix: filterForm.prefix
+      prefix: filterForm.prefix || undefined
     })
-    
+
     fileList.value = res.data?.list || []
     total.value = res.data?.total || 0
   } catch (error) {
@@ -183,78 +204,37 @@ const resetFilter = () => {
   loadFiles()
 }
 
-// 判断是否为图片
-const isImage = (url: string) => {
-  const imageExtensions = ['.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp']
-  return imageExtensions.some(ext => url.toLowerCase().endsWith(ext))
-}
-
-// 判断是否为视频
-const isVideo = (url: string) => {
-  const videoExtensions = ['.mp4', '.avi', '.mov', '.wmv', '.flv']
-  return videoExtensions.some(ext => url.toLowerCase().endsWith(ext))
-}
-
-// 判断是否为 PDF
-const isPdf = (url: string) => {
-  return url.toLowerCase().endsWith('.pdf')
-}
-const isDocx = (url: string) => {
-  return url.toLowerCase().endsWith('.docx')
-}
-
 // 预览文件
 const previewFile = (url: string) => {
-  previewUrl.value = url
-  previewVisible.value = true
+  // 图片 / 视频 / PDF 走弹窗预览，其余类型直接下载
+  if (canPreview(url)) {
+    previewUrl.value = url
+    previewVisible.value = true
+    return
+  }
+  downloadFile(url)
 }
 
-// 下载文件
-const downloadFile = (url: string) => {
-  window.open(url, '_blank')
+// 下载文件（新标签页打开，且断开 opener）
+const downloadFile = async (url: string) => {
+  try {
+    const blob = await fileApi.downloadSdk(url)
+    const objectUrl = URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = objectUrl
+    link.download = fileList.value.find(file => file.fileUrl === url)?.fileName || 'sdk-download'
+    link.click()
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000)
+  } catch {
+    ElMessage.error('下载失败，请重新登录后重试')
+  }
 }
 
 // 复制链接
-const copyUrl = (url: string) => {
-  navigator.clipboard.writeText(url).then(() => {
-    ElMessage.success('链接已复制')
-  }).catch(() => {
-    ElMessage.error('复制失败')
-  })
-}
-
-// 格式化文件大小
-const formatFileSize = (bytes?: number) => {
-  if (!bytes) return '-'
-  if (bytes < 1024) return bytes + ' B'
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(2) + ' KB'
-  if (bytes < 1024 * 1024 * 1024) return (bytes / (1024 * 1024)).toFixed(2) + ' MB'
-  return (bytes / (1024 * 1024 * 1024)).toFixed(2) + ' GB'
-}
-
-// 获取文件类型名称
-const getFileTypeName = (fileType?: string, url?: string) => {
-  if (fileType) {
-    if (fileType.includes('image')) return '图片'
-    if (fileType.includes('video')) return '视频'
-    if (fileType.includes('zip') || fileType.includes('compressed')) return '压缩包'
-    if (fileType.includes('pdf')) return 'PDF'
-    if (fileType.includes('text')) return '文本'
-    if (fileType.includes('word')) return 'Word'
-    if (fileType.includes('docx')) return 'DOCX'
-    if (fileType.includes('doc')) return 'DOC'
-  }
-  
-  // 根据 URL 判断
-  if (url) {
-    if (isImage(url)) return '图片'
-    if (isVideo(url)) return '视频'
-    if (isPdf(url)) return 'PDF'
-    if (isDocx(url)) return 'DOCX'
-    if (url.toLowerCase().endsWith('.zip') || url.toLowerCase().endsWith('.rar')) return '压缩包'
-  }
-  
-  return '其他'
+const copyUrl = async (url: string) => {
+  const ok = await copyText(url)
+  if (ok) ElMessage.success('链接已复制')
+  else ElMessage.error('复制失败，请手动复制')
 }
 
 onMounted(() => {

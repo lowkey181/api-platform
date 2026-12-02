@@ -121,10 +121,10 @@
     <!-- 预览对话框 -->
     <el-dialog v-model="previewVisible" title="文件预览" width="80%">
       <div v-if="isImage(previewUrl)" class="preview-image">
-        <img :src="previewUrl" alt="预览" style="max-width: 100%" />
+        <img :src="previewSafeUrl" alt="预览" style="max-width: 100%" />
       </div>
       <div v-else-if="isVideo(previewUrl)" class="preview-video">
-        <video :src="previewUrl" controls style="width: 100%"></video>
+        <video :src="previewSafeUrl" controls style="width: 100%"></video>
       </div>
       <div v-else class="preview-other">
         <el-result icon="info" title="该文件类型不支持预览">
@@ -140,9 +140,11 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { UploadFilled } from '@element-plus/icons-vue'
+import { copyText } from '@/utils/clipboard'
+import { openFile, safeMediaUrl } from '@/utils/file'
 import { fileApi } from '@/api/file'
 import type { UploadRequestOptions } from 'element-plus'
 
@@ -248,10 +250,13 @@ const previewFile = (url: string) => {
   previewVisible.value = true
 }
 
+const previewSafeUrl = computed(() => safeMediaUrl(previewUrl.value))
+
 // 复制 URL
-const copyUrl = (url: string) => {
-  navigator.clipboard.writeText(url)
-  ElMessage.success('复制成功')
+const copyUrl = async (url: string) => {
+  const ok = await copyText(url)
+  if (ok) ElMessage.success('复制成功')
+  else ElMessage.error('复制失败，请手动复制')
 }
 
 // 删除已上传的文件
@@ -273,20 +278,17 @@ const deleteUploadedFile = async (url: string) => {
   }
 }
 
-// 下载文件
+// 下载文件（新标签页打开，并断开 window.opener）
 const downloadFile = (url: string) => {
-  window.open(url, '_blank')
+  if (!openFile(url)) ElMessage.error('文件地址无效，无法打开')
 }
 
 // 复制上传成功的 URL
 const copyUploadedUrl = async () => {
   if (!uploadedUrl.value) return
-  try {
-    await navigator.clipboard.writeText(uploadedUrl.value)
-    ElMessage.success('复制成功')
-  } catch (error) {
-    ElMessage.error('复制失败')
-  }
+  const ok = await copyText(uploadedUrl.value)
+  if (ok) ElMessage.success('复制成功')
+  else ElMessage.error('复制失败，请手动复制')
 }
 </script>
 

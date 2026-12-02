@@ -9,13 +9,6 @@ export const invokeApi = {
     })
   },
 
-  // 通过后端代理调用接口（后端通过 RestTemplate 调用网关）
-  invoke: (interfaceId: number, accessKey: string, sign: string, timestamp: string, nonce: string, Authorization: string, body?: string) => {
-    const params: any = { interfaceId, accessKey, sign, timestamp, nonce, Authorization }
-    if (body) params.body = body
-    return request.get<Result>('/invoke/invoke', { params })
-  },
-
   // 后端代签代发，测试接口（body 作为 @RequestParam 传递）
   test: (interfaceId: number, body?: string) => {
     const params = new URLSearchParams()
@@ -23,4 +16,6 @@ export const invokeApi = {
     if (body) params.append('body', body)
     return request.post<Result>('/invoke/test', params)
   },
+
+  // 调试请求通过服务端 /invoke/test 代签发送，避免凭据出现在 URL 中。
 }

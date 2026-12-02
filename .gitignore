@@ -42,6 +42,8 @@ application-local.yaml
 # 构建产物 / 依赖 / IDE 输出
 out/
 target/
+__pycache__/
+*.pyc
 demo/lib/
 api-demo01/lib/
 api-web-vue/chrome-shot.png

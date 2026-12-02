@@ -1,11 +1,10 @@
 package com.api.apigateway.utils;
 
-import jakarta.annotation.Resource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
@@ -19,6 +18,15 @@ public class RedisLimitUtil {
 
     @Autowired
     private StringRedisTemplate redisTemplate;
+
+    /**
+     * Redis 异常时的降级策略：
+     * true  = fail-open（放行，保证可用性，但限流失效，可能被刷）
+     * false = fail-closed（拒绝，保证安全性，但 Redis 故障时接口不可用）
+     * 默认 true，可在 application.yaml 通过 api.gateway.rate-limit.fail-open 调整
+     */
+    @Value("${api.gateway.rate-limit.fail-open:false}")
+    private boolean failOpen;
 
     private static final DefaultRedisScript<Long> SLIDING_LIMIT_SCRIPT;
 
@@ -36,18 +44,23 @@ public class RedisLimitUtil {
      * @return true=允许，false=限流
      */
     public boolean tryAcquire(String key, int maxCount, long windowMs) {
+        if (key == null || key.isBlank() || maxCount <= 0 || windowMs <= 0) {
+            logger.warn("Invalid rate-limit arguments: maxCount={}, windowMs={}", maxCount, windowMs);
+            return false;
+        }
         try {
+            double ratePerSecond = maxCount * 1000D / windowMs;
             Long result = redisTemplate.execute(
                     SLIDING_LIMIT_SCRIPT,
                     Collections.singletonList(key),
-                    String.valueOf(System.currentTimeMillis()),
-                    String.valueOf(windowMs),
+                    String.valueOf(ratePerSecond),
                     String.valueOf(maxCount)
             );
             return result != null && result > 0;
-        } catch (DataAccessException e) {
-            logger.error("Redis 限流失效，key: {}", key, e);
-            return true;
+        } catch (Exception e) {
+            // key 含 accessKey 等 PII，只记哈希避免进日志。
+            logger.error("Redis 限流失效，按 fail-open={} 降级处理（限流可能失效）, keyHash={}", failOpen, key.hashCode(), e);
+            return failOpen;
         }
     }
 }

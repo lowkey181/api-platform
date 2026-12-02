@@ -3,22 +3,18 @@ package com.api.apigateway.utils;
 import cn.hutool.core.util.StrUtil;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.TreeMap;
 
-/**
- * 签名工具类（企业级标准）
- */
+/** API 请求签名工具。 */
 public class SignUtil {
 
-    /**
-     * 生成签名
-     */
+    /** 根据参数和密钥生成 HMAC-SHA256 签名。 */
     public static String sign(Map<String, String> paramMap, String secretKey) {
         try {
-            // 1. 参数排序（TreeMap自动排序）
+            // 按参数名排序，保证签名串稳定。
             Map<String, String> sortedMap = new TreeMap<>(paramMap);
-            // 2. 拼接字符串 k=v&k=v
             StringBuilder sb = new StringBuilder();
             for (Map.Entry<String, String> entry : sortedMap.entrySet()) {
                 String key = entry.getKey();
@@ -31,12 +27,11 @@ public class SignUtil {
                 sb.deleteCharAt(sb.length() - 1);
             }
             String content = sb.toString();
-            // 3. HMAC-SHA256 加密
+            // 使用 UTF-8，与管理端保持一致。
             Mac mac = Mac.getInstance("HmacSHA256");
-            SecretKeySpec secretKeySpec = new SecretKeySpec(secretKey.getBytes(), "HmacSHA256");
+            SecretKeySpec secretKeySpec = new SecretKeySpec(secretKey.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
             mac.init(secretKeySpec);
-            byte[] bytes = mac.doFinal(content.getBytes());
-            // 4. 转16进制
+            byte[] bytes = mac.doFinal(content.getBytes(StandardCharsets.UTF_8));
             return byte2Hex(bytes);
         } catch (Exception e) {
             throw new RuntimeException("签名生成失败", e);
@@ -44,9 +39,7 @@ public class SignUtil {
     }
 
 
-    /**
-     * 字节转16进制
-     */
+    /** 将字节数组编码为小写十六进制字符串。 */
     private static String byte2Hex(byte[] bytes) {
         StringBuilder sb = new StringBuilder();
         for (byte b : bytes) {

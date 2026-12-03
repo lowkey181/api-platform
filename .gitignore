@@ -67,7 +67,7 @@ api-agent/docs/
 api-agent/start.txt
 
 # 其他本地文件
-apiadmin/
+/apiadmin/
 face-gbt35678-2017*.jpg
 sdk-java.zip
 sdk-javascript.zip
